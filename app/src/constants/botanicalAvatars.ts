@@ -9,94 +9,94 @@ export interface BotanicalAvatar {
 
 export const BOTANICAL_AVATARS: BotanicalAvatar[] = [
   {
-    id: 'monstera_asesina',
-    alias: 'Monstera Variegada Asesina',
+    id: 'monstera_rincon',
+    alias: 'Monstera del Rincón',
     species: 'Costilla de Adán',
     scientificName: 'Monstera deliciosa',
     imageUrl:
       'https://images.unsplash.com/photo-1614594975525-e45190c55d0b?auto=format&fit=crop&w=600&q=80',
-    trait: 'Fenestraciones voraces y transpiración intensa',
+    trait: 'Hojas fenestradas amplias y crecimiento vigoroso con luz indirecta',
   },
   {
-    id: 'pothos_sigilosa',
-    alias: 'Potus Sigilosa',
+    id: 'pothos_sereno',
+    alias: 'Poto Sereno',
     species: 'Poto Dorado',
     scientificName: 'Epipremnum aureum',
     imageUrl:
       'https://images.unsplash.com/photo-1596547609652-9cf5d8d76921?auto=format&fit=crop&w=600&q=80',
-    trait: 'Crecimiento silencioso y purificación continua',
+    trait: 'Crecimiento constante y gran adaptación a luz media',
   },
   {
-    id: 'calathea_dramatica',
-    alias: 'Calathea Dramática',
+    id: 'calathea_nocturna',
+    alias: 'Calathea del Alba',
     species: 'Calathea Orbifolia',
     scientificName: 'Goeppertia orbifolia',
     imageUrl:
       'https://images.unsplash.com/photo-1545241047-6083a3684587?auto=format&fit=crop&w=600&q=80',
-    trait: 'Movimiento foliar circadiano y sensibilidad al agua',
+    trait: 'Movimiento foliar rítmico que sigue la luz del día',
   },
   {
-    id: 'sansevieria_invencible',
-    alias: 'Sansevieria Invencible',
+    id: 'sansevieria_noble',
+    alias: 'Sansevieria Noble',
     species: 'Lengua de Suegra',
     scientificName: 'Dracaena trifasciata',
     imageUrl:
       'https://images.unsplash.com/photo-1509423350716-97f9360b4e09?auto=format&fit=crop&w=600&q=80',
-    trait: 'Metabolismo CAM nocturno e inmunidad a la sequía',
+    trait: 'Silueta arquitectónica y resistencia excepcional a la sequía',
   },
   {
-    id: 'ficus_vengador',
-    alias: 'Ficus Lyrata Vengador',
+    id: 'ficus_escultorico',
+    alias: 'Ficus Escultórico',
     species: 'Higuera Hoja de Violín',
     scientificName: 'Ficus lyrata',
     imageUrl:
       'https://images.unsplash.com/photo-1597055181300-e3633a917c9c?auto=format&fit=crop&w=600&q=80',
-    trait: 'Exigencia de lúmenes altos y porte escultórico',
+    trait: 'Porte elegante y preferencia por ventanales muy luminosos',
   },
   {
-    id: 'zamioculca_inmortal',
-    alias: 'Zamioculca Inmortal',
+    id: 'zamioculca_eterna',
+    alias: 'Zamioculca Serena',
     species: 'Planta ZZ',
     scientificName: 'Zamioculcas zamiifolia',
     imageUrl:
       'https://images.unsplash.com/photo-1632207691143-643e2a9a9361?auto=format&fit=crop&w=600&q=80',
-    trait: 'Rizomas con reserva hídrica indestructible',
+    trait: 'Rizomas de reserva hídrica ideales para rincones tranquilos',
   },
   {
     id: 'begonia_maculata_lunar',
-    alias: 'Begonia Lunar Festiva',
+    alias: 'Begonia Lunar',
     species: 'Begonia Lunares',
     scientificName: 'Begonia maculata',
     imageUrl:
       'https://images.unsplash.com/photo-1617173944883-6ffbd35d584d?auto=format&fit=crop&w=600&q=80',
-    trait: 'Manchas plateadas fotogénicas y envés rojizo',
+    trait: 'Destellos plateados en el haz y envés burdeos',
   },
   {
-    id: 'maranta_noctambula',
-    alias: 'Maranta Noctámbula',
+    id: 'maranta_calma',
+    alias: 'Maranta de la Calma',
     species: 'Planta de la Oración',
     scientificName: 'Maranta leuconeura',
     imageUrl:
       'https://images.unsplash.com/photo-1501004318641-b39e6451bec6?auto=format&fit=crop&w=600&q=80',
-    trait: 'Plegado de hojas al anochecer y nervaduras carmesí',
+    trait: 'Pliega suavemente sus hojas al atardecer',
   },
   {
-    id: 'helecho_rebelde',
-    alias: 'Helecho Nido Rebelde',
+    id: 'helecho_sombra',
+    alias: 'Helecho de Sombra',
     species: 'Helecho Nido de Ave',
     scientificName: 'Asplenium nidus',
     imageUrl:
       'https://images.unsplash.com/photo-1485955900006-10f4d324d411?auto=format&fit=crop&w=600&q=80',
-    trait: 'Frondas onduladas y avidez por alta humedad',
+    trait: 'Frondas onduladas amantes de ambientes húmedos',
   },
   {
-    id: 'pilea_galactica',
-    alias: 'Pilea Galáctica',
+    id: 'pilea_sol',
+    alias: 'Pilea Botánica',
     species: 'Planta China del Dinero',
     scientificName: 'Pilea peperomioides',
     imageUrl:
       'https://images.unsplash.com/photo-1512428813834-c702c7702b78?auto=format&fit=crop&w=600&q=80',
-    trait: 'Discos foliares peltados y brotes multiplicadores',
+    trait: 'Hojas circulares luminosas que giran buscando el sol',
   },
 ];
 

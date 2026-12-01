@@ -471,40 +471,68 @@ export function getClinicalSymptomById(symptomId: string): BibliaSymptomEntry | 
   return symptomByIdMap.get(symptomId.trim().toUpperCase()) || null;
 }
 
+const SYMPTOM_SPANISH_STOPWORDS = new Set([
+  'para', 'como', 'pero', 'porque', 'cuando', 'donde', 'quien', 'cual', 'cuales',
+  'esta', 'este', 'esto', 'estos', 'estas', 'estan', 'estoy', 'tiene', 'tienen',
+  'tengo', 'puede', 'puedo', 'pueden', 'hacer', 'hago', 'sobre', 'entre', 'desde',
+  'hasta', 'hacia', 'algo', 'nada', 'todo', 'todos', 'todas', 'mucho', 'mucha',
+  'muchos', 'muchas', 'poco', 'poca', 'pocos', 'pocas', 'unos', 'unas', 'cada',
+  'otro', 'otra', 'otros', 'otras', 'mismo', 'misma', 'solo', 'tambien', 'ahora',
+  'antes', 'despues', 'luego', 'aqui', 'alli', 'bien', 'muy', 'mas', 'menos',
+  'mejor', 'peor', 'hola', 'buenas', 'buenos', 'dias', 'tardes', 'noches', 'gracias',
+  'favor', 'quiero', 'queria', 'necesito', 'dime', 'dame', 'puedes', 'ayuda',
+  'ayudame', 'planta', 'plantas', 'maceta', 'macetas', 'casa', 'salon', 'terraza',
+  'espacio', 'rincon', 'agua', 'riego', 'regar', 'tierra', 'sustrato', 'hoja',
+  'hojas', 'tallo', 'raiz', 'raices', 'flor', 'flores', 'sol', 'luz', 'sombra',
+  'semana', 'meses', 'veces', 'creo', 'parece', 'pasa', 'pasando', 'debo', 'deberia',
+  'recomendarias', 'recomiendas', 'consejo', 'consejos', 'cuidado', 'cuidados',
+]);
+
 /**
  * Búsqueda sincrónica y ultrarrápida de síntomas y patologías fitosanitarias (S01–S36).
- * Cruza la consulta del usuario con nombres de síntomas, signos visuales, plagas y tratamientos caseros.
+ * Filtra stopwords y exige relevancia clínica real para evitar falsos positivos en audios o consultas largas.
  */
 export function searchClinicalSymptomsSync(query: string, maxResults = 3): BibliaSymptomEntry[] {
   ensureBibliaIndexed();
   const qNorm = normalizeTextKey(query);
   if (!qNorm || allSymptomsList.length === 0) return [];
 
-  const qTokens = qNorm.split(/\s+/).filter(t => t.length > 2);
+  const qTokens = Array.from(
+    new Set(
+      qNorm
+        .split(/\s+/)
+        .filter(t => t.length >= 4 && !SYMPTOM_SPANISH_STOPWORDS.has(t))
+    )
+  );
   if (qTokens.length === 0) return [];
 
-  const scored: Array<{ symptom: BibliaSymptomEntry; score: number }> = [];
+  const scored: Array<{ symptom: BibliaSymptomEntry; score: number; strongHits: number }> = [];
 
   for (const sym of allSymptomsList) {
     let score = 0;
+    let strongHits = 0;
     const nameNorm = normalizeTextKey(sym.nombre);
     const descNorm = normalizeTextKey(`${sym.como_se_ve} ${sym.donde_mirar}`);
     const causesNorm = (sym.causas || [])
-      .map(c => normalizeTextKey(`${c.causa} ${c.como_diferenciar} ${(c.tratamiento || []).join(' ')}`))
+      .map(c => normalizeTextKey(`${c.causa} ${c.como_diferenciar}`))
       .join(' ');
 
     for (const tok of qTokens) {
-      if (nameNorm.includes(tok)) {
-        score += 80;
-      } else if (descNorm.includes(tok)) {
+      const boundaryRegex = new RegExp(`(?:^|\\s)${tok}`);
+      if (boundaryRegex.test(nameNorm)) {
+        score += 85;
+        strongHits += 1;
+      } else if (boundaryRegex.test(descNorm)) {
         score += 45;
-      } else if (causesNorm.includes(tok)) {
-        score += 30;
+        strongHits += 1;
+      } else if (boundaryRegex.test(causesNorm)) {
+        score += 20;
       }
     }
 
-    if (score > 0) {
-      scored.push({ symptom: sym, score });
+    // Exigir al menos un acierto fuerte en nombre/descripción visual y umbral mínimo
+    if (strongHits >= 1 && score >= 85) {
+      scored.push({ symptom: sym, score, strongHits });
     }
   }
 

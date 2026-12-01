@@ -26,9 +26,74 @@ const ELEVENLABS_MODEL_ID =
 let currentAudioInstance: any = null;
 let currentSafetyTimer: ReturnType<typeof setTimeout> | null = null;
 let currentEndCallback: (() => void) | null = null;
+let activePlaybackSessionId = 0;
 
 // Caché en memoria de notas de voz generadas en la sesión actual para re-escucharlas sin gastar créditos adicionales
 const sessionAudioCache = new Map<string, { uri: string; isWebDataUri?: boolean; durationSeconds: number }>();
+
+const MAX_TTS_CHUNK_CHARS = 1400;
+
+/**
+ * Divide un guion hablado largo en bloques naturales por límite de oración (<= 1400 caracteres)
+ * para evitar límites de API y timeouts en respuestas extensas sin cortar ninguna frase.
+ */
+function splitTextIntoSpeechChunks(text: string, maxChars = MAX_TTS_CHUNK_CHARS): string[] {
+  const clean = (text || '').trim();
+  if (!clean) return [];
+  if (clean.length <= maxChars) return [clean];
+
+  const sentences = clean.match(/[^.!?…]+[.!?…]*\s*/g) || [clean];
+  const chunks: string[] = [];
+  let current = '';
+
+  for (const rawSentence of sentences) {
+    const sentence = rawSentence.trim();
+    if (!sentence) continue;
+
+    if (sentence.length > maxChars) {
+      if (current.trim()) {
+        chunks.push(current.trim());
+        current = '';
+      }
+      // Si una sola oración excede el tope, dividir por comas o espacios
+      const words = sentence.split(/\s+/);
+      let part = '';
+      for (const w of words) {
+        if ((part ? part.length + 1 : 0) + w.length > maxChars) {
+          if (part.trim()) chunks.push(part.trim());
+          part = w;
+        } else {
+          part = part ? `${part} ${w}` : w;
+        }
+      }
+      if (part.trim()) current = part.trim();
+      continue;
+    }
+
+    if ((current ? current.length + 1 : 0) + sentence.length > maxChars) {
+      if (current.trim()) chunks.push(current.trim());
+      current = sentence;
+    } else {
+      current = current ? `${current} ${sentence}` : sentence;
+    }
+  }
+
+  if (current.trim()) {
+    chunks.push(current.trim());
+  }
+
+  return chunks;
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = setTimeout(() => controller?.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller?.signal as any });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export interface VoicePlaybackCallbacks {
   onStart?: () => void;
@@ -279,15 +344,195 @@ function formatTextForExpressiveSpeech(rawText: string): string {
 }
 
 /**
+ * Reproduce un archivo de audio local ya grabado (ej. la nota de voz real del usuario .m4a)
+ * sin consumir créditos TTS ni alterar su voz original.
+ */
+export async function playLocalAudioUri(
+  uri: string,
+  durationSec?: number,
+  callbacks?: VoicePlaybackCallbacks
+): Promise<{ success: boolean; durationSeconds?: number }> {
+  stopVoicePlayback();
+  const sessionId = activePlaybackSessionId;
+  if (!uri) {
+    callbacks?.onEnd?.();
+    return { success: false };
+  }
+
+  callbacks?.onStart?.();
+  const estMs = Math.max((durationSec || 5) * 1000, 3500);
+
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && (window as any).Audio) {
+    try {
+      const audio = new (window as any).Audio(uri);
+      currentAudioInstance = audio;
+      audio.onended = () => {
+        if (activePlaybackSessionId !== sessionId) return;
+        currentAudioInstance = null;
+        callbacks?.onEnd?.();
+      };
+      audio.onerror = () => {
+        if (activePlaybackSessionId !== sessionId) return;
+        currentAudioInstance = null;
+        callbacks?.onEnd?.();
+      };
+      await audio.play();
+      return { success: true, durationSeconds: Math.round(audio.duration || durationSec || 4) };
+    } catch (e) {
+      callbacks?.onError?.(e);
+      return { success: false };
+    }
+  }
+
+  const started = playNativeAudioUri(uri, estMs, {
+    onEnd: () => {
+      if (activePlaybackSessionId !== sessionId) return;
+      callbacks?.onEnd?.();
+    },
+    onError: e => {
+      if (activePlaybackSessionId !== sessionId) return;
+      callbacks?.onError?.(e);
+    },
+  });
+
+  if (!started) {
+    callbacks?.onEnd?.();
+    return { success: false };
+  }
+
+  return { success: true, durationSeconds: durationSec };
+}
+
+/**
+ * Sintetiza un único fragmento (<= 1400 caracteres) con ElevenLabs o devuelve el audio en caché.
+ */
+async function synthesizeChunkWithElevenLabs(
+  chunkText: string
+): Promise<{ uri: string; isWebDataUri?: boolean; durationSeconds: number } | null> {
+  const cached = sessionAudioCache.get(chunkText);
+  if (cached?.uri) return cached;
+
+  const estimatedDurationSec = Math.max(3, Math.round((chunkText.length * 92) / 1000));
+  const elevenModels = [ELEVENLABS_MODEL_ID, 'eleven_flash_v2_5', 'eleven_turbo_v2_5'];
+
+  for (const modelId of elevenModels) {
+    try {
+      const endpoint = `https://api.elevenlabs.io/v1/text-to-speech/${ELEVENLABS_VOICE_ID}?optimize_streaming_latency=1`;
+
+      const res = await fetchWithTimeout(
+        endpoint,
+        {
+          method: 'POST',
+          headers: {
+            'xi-api-key': ELEVENLABS_API_KEY,
+            'Content-Type': 'application/json',
+            Accept: 'audio/mpeg',
+          },
+          body: JSON.stringify({
+            text: chunkText,
+            model_id: modelId,
+            voice_settings: {
+              stability: 0.25,
+              similarity_boost: 0.86,
+              style: 0.68,
+              use_speaker_boost: true,
+            },
+          }),
+        },
+        35000
+      );
+
+      if (!res.ok) continue;
+
+      const base64Audio = await readResponseAsBase64(res);
+      if (!base64Audio || base64Audio.length < 256) continue;
+
+      if (Platform.OS === 'web') {
+        const audioDataUri = `data:audio/mp3;base64,${base64Audio}`;
+        const entry = {
+          uri: audioDataUri,
+          isWebDataUri: true,
+          durationSeconds: estimatedDurationSec,
+        };
+        sessionAudioCache.set(chunkText, entry);
+        return entry;
+      }
+
+      const localMp3Uri = await writeBase64Mp3ToTempFile(base64Audio);
+      if (localMp3Uri) {
+        const entry = {
+          uri: localMp3Uri,
+          durationSeconds: estimatedDurationSec,
+        };
+        sessionAudioCache.set(chunkText, entry);
+        return entry;
+      }
+    } catch (_err) {
+      // probar siguiente modelo
+    }
+  }
+
+  return null;
+}
+
+function playResolvedChunkPromise(
+  chunkAudio: { uri: string; isWebDataUri?: boolean; durationSeconds: number },
+  sessionId: number
+): Promise<boolean> {
+  return new Promise(resolve => {
+    if (activePlaybackSessionId !== sessionId) {
+      resolve(false);
+      return;
+    }
+
+    const estMs = Math.max(chunkAudio.durationSeconds * 1000, 4500);
+
+    if (
+      chunkAudio.isWebDataUri &&
+      Platform.OS === 'web' &&
+      typeof window !== 'undefined' &&
+      (window as any).Audio
+    ) {
+      try {
+        const audio = new (window as any).Audio(chunkAudio.uri);
+        currentAudioInstance = audio;
+        audio.onended = () => {
+          currentAudioInstance = null;
+          resolve(true);
+        };
+        audio.onerror = () => {
+          currentAudioInstance = null;
+          resolve(false);
+        };
+        audio.play().catch(() => resolve(false));
+        return;
+      } catch (_e) {
+        resolve(false);
+        return;
+      }
+    }
+
+    const ok = playNativeAudioUri(chunkAudio.uri, estMs, {
+      onEnd: () => resolve(true),
+      onError: () => resolve(false),
+    });
+    if (!ok) {
+      resolve(false);
+    }
+  });
+}
+
+/**
  * Sintetiza y reproduce la voz del Asistente Botánico mediante ElevenLabs
  * con ajustes de expresividad, calidez y entonación natural (Voice ID: a7NxsR5B1mpwgpVa10g3).
- * Incluye caché de sesión para reproducir notas de voz sin coste adicional.
+ * Soporta respuestas de cualquier longitud dividiendo por oraciones y precargando el siguiente fragmento.
  */
 export async function speakWithElevenLabs(
   text: string,
   callbacks?: VoicePlaybackCallbacks
 ): Promise<{ success: boolean; durationSeconds?: number; audioUri?: string }> {
   stopVoicePlayback();
+  const sessionId = activePlaybackSessionId;
   callbacks?.onStart?.();
 
   const cleanText = formatTextForExpressiveSpeech(text);
@@ -296,117 +541,65 @@ export async function speakWithElevenLabs(
     return { success: false };
   }
 
-  // Duración estimada sin tope artificial de 19s para permitir respuestas completas de cualquier longitud
-  const estimatedDurationMs = Math.max(cleanText.length * 92, 5200);
+  const chunks = splitTextIntoSpeechChunks(cleanText, MAX_TTS_CHUNK_CHARS);
+  const totalEstimatedSec = Math.max(4, Math.round((cleanText.length * 92) / 1000));
 
-  // 0. Reutilizar audio en caché si esta nota de voz ya fue sintetizada en la sesión (ahorro del 100% en re-escuchas)
-  const cached = sessionAudioCache.get(cleanText);
-  if (cached?.uri) {
-    try {
-      if (
-        cached.isWebDataUri &&
-        Platform.OS === 'web' &&
-        typeof window !== 'undefined' &&
-        (window as any).Audio
-      ) {
-        const audio = new (window as any).Audio(cached.uri);
-        currentAudioInstance = audio;
-        audio.onended = () => {
-          currentAudioInstance = null;
-          callbacks?.onEnd?.();
-        };
-        audio.onerror = () => {
-          currentAudioInstance = null;
-          callbacks?.onEnd?.();
-        };
-        await audio.play();
+  // Pre-sintetizar el primer bloque; si falla, caer a respaldo expresivo
+  let nextChunkPromise: Promise<{ uri: string; isWebDataUri?: boolean; durationSeconds: number } | null> | null =
+    synthesizeChunkWithElevenLabs(chunks[0]);
+
+  const firstChunkAudio = await nextChunkPromise;
+  if (activePlaybackSessionId !== sessionId) {
+    return { success: false };
+  }
+
+  if (!firstChunkAudio) {
+    return await fallbackExpressiveSpeech(cleanText, callbacks);
+  }
+
+  // Reproducir cada bloque secuencialmente precargando el siguiente en paralelo (cero cortes en textos largos)
+  let currentAudio: { uri: string; isWebDataUri?: boolean; durationSeconds: number } | null = firstChunkAudio;
+  for (let i = 0; i < chunks.length; i++) {
+    if (activePlaybackSessionId !== sessionId) {
+      return { success: false };
+    }
+
+    // Lanzar síntesis del siguiente fragmento en paralelo mientras suena el actual
+    nextChunkPromise =
+      i + 1 < chunks.length ? synthesizeChunkWithElevenLabs(chunks[i + 1]) : null;
+
+    if (currentAudio) {
+      await playResolvedChunkPromise(currentAudio, sessionId);
+    }
+
+    if (activePlaybackSessionId !== sessionId) {
+      return { success: false };
+    }
+
+    if (nextChunkPromise) {
+      currentAudio = await nextChunkPromise;
+      if (!currentAudio && activePlaybackSessionId === sessionId) {
+        // Si un bloque posterior falló en ElevenLabs, completar el resto con el motor de respaldo
+        const remainingText = chunks.slice(i + 1).join(' ');
+        await fallbackExpressiveSpeech(remainingText, callbacks);
         return {
           success: true,
-          durationSeconds: cached.durationSeconds,
-          audioUri: cached.uri,
-        };
-      } else if (playNativeAudioUri(cached.uri, estimatedDurationMs, callbacks)) {
-        return {
-          success: true,
-          durationSeconds: cached.durationSeconds,
-          audioUri: cached.uri,
+          durationSeconds: totalEstimatedSec,
+          audioUri: firstChunkAudio.uri,
         };
       }
-    } catch (_e) {
-      sessionAudioCache.delete(cleanText);
     }
   }
 
-  // Intentar primero la voz configurada de ElevenLabs (a7NxsR5B1mpwgpVa10g3) con máxima expresividad,
-  // probando eleven_multilingual_v2 y eleven_flash_v2_5
-  const elevenModels = [ELEVENLABS_MODEL_ID, 'eleven_flash_v2_5', 'eleven_turbo_v2_5'];
-  for (const modelId of elevenModels) {
-    try {
-      const endpoint = `https://api.elevenlabs.io/v1/text-to-speech/${ELEVENLABS_VOICE_ID}?optimize_streaming_latency=1`;
-
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'xi-api-key': ELEVENLABS_API_KEY,
-          'Content-Type': 'application/json',
-          Accept: 'audio/mpeg',
-        },
-        body: JSON.stringify({
-          text: cleanText,
-          model_id: modelId,
-          voice_settings: {
-            stability: 0.25,
-            similarity_boost: 0.86,
-            style: 0.68,
-            use_speaker_boost: true,
-          },
-        }),
-      });
-
-      if (!res.ok) continue;
-
-      const base64Audio = await readResponseAsBase64(res);
-      if (!base64Audio || base64Audio.length < 256) continue;
-
-      if (Platform.OS === 'web' && typeof window !== 'undefined' && (window as any).Audio) {
-        const audioDataUri = `data:audio/mp3;base64,${base64Audio}`;
-        const audio = new (window as any).Audio(audioDataUri);
-        currentAudioInstance = audio;
-
-        audio.onended = () => {
-          currentAudioInstance = null;
-          callbacks?.onEnd?.();
-        };
-        audio.onerror = () => {
-          currentAudioInstance = null;
-          callbacks?.onEnd?.();
-        };
-
-        await audio.play();
-        const durSec = Math.round(audio.duration || estimatedDurationMs / 1000);
-        sessionAudioCache.set(cleanText, {
-          uri: audioDataUri,
-          isWebDataUri: true,
-          durationSeconds: durSec,
-        });
-        return { success: true, durationSeconds: durSec, audioUri: audioDataUri };
-      }
-
-      const localMp3Uri = await writeBase64Mp3ToTempFile(base64Audio);
-      if (localMp3Uri && playNativeAudioUri(localMp3Uri, estimatedDurationMs, callbacks)) {
-        const durSec = Math.max(4, Math.round(estimatedDurationMs / 1000));
-        sessionAudioCache.set(cleanText, {
-          uri: localMp3Uri,
-          durationSeconds: durSec,
-        });
-        return { success: true, durationSeconds: durSec, audioUri: localMp3Uri };
-      }
-    } catch (_err) {
-      // probar siguiente modelo
-    }
+  if (activePlaybackSessionId === sessionId) {
+    callbacks?.onEnd?.();
   }
 
-  return await fallbackExpressiveSpeech(cleanText, callbacks);
+  return {
+    success: true,
+    durationSeconds: totalEstimatedSec,
+    audioUri: firstChunkAudio.uri,
+  };
 }
 
 /**
@@ -537,6 +730,7 @@ async function fallbackExpressiveSpeech(
  * Detiene la reproducción de voz actual
  */
 export function stopVoicePlayback() {
+  activePlaybackSessionId += 1;
   if (currentSafetyTimer) {
     clearTimeout(currentSafetyTimer);
     currentSafetyTimer = null;

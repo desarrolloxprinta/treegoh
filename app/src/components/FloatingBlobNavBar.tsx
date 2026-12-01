@@ -5,7 +5,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   Animated,
-  Dimensions,
+  useWindowDimensions,
   Platform,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
@@ -28,18 +28,19 @@ interface FloatingBlobNavBarProps {
   bottomInset?: number;
 }
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-
 export const FloatingBlobNavBar: React.FC<FloatingBlobNavBarProps> = React.memo(({
   tabs,
   activeIndex,
   onTabPress,
   scrollX,
-  pageWidth = SCREEN_WIDTH,
+  pageWidth,
   bottomInset = 0,
 }) => {
+  const { width: screenWidth } = useWindowDimensions();
+  const resolvedPageWidth = pageWidth || screenWidth;
+
   // Dimensiones dinámicas de la barra flotante de 4 iconos (Inicio, Experto, Espacios, Enciclopedia)
-  const maxBarWidth = Math.min(SCREEN_WIDTH - 44, 348);
+  const maxBarWidth = Math.min(screenWidth - 44, 348);
   const horizontalPadding = 8;
   const usableWidth = maxBarWidth - horizontalPadding * 2;
   const tabWidth = usableWidth / tabs.length;
@@ -101,7 +102,7 @@ export const FloatingBlobNavBar: React.FC<FloatingBlobNavBarProps> = React.memo(
   let animatedScaleX: any = blobScaleX;
   let animatedScaleY: any = blobScaleY;
 
-  if (scrollX && pageWidth > 0) {
+  if (scrollX && resolvedPageWidth > 0) {
     const inputRange: number[] = [];
     const outputRangeX: number[] = [];
     const scaleInputRange: number[] = [];
@@ -109,15 +110,15 @@ export const FloatingBlobNavBar: React.FC<FloatingBlobNavBarProps> = React.memo(
     const scaleOutputRangeY: number[] = [];
 
     tabs.forEach((_, idx) => {
-      inputRange.push(idx * pageWidth);
+      inputRange.push(idx * resolvedPageWidth);
       outputRangeX.push(horizontalPadding + idx * tabWidth + blobOffset);
 
-      scaleInputRange.push(idx * pageWidth);
+      scaleInputRange.push(idx * resolvedPageWidth);
       scaleOutputRangeX.push(1.0);
       scaleOutputRangeY.push(1.0);
 
       if (idx < tabs.length - 1) {
-        scaleInputRange.push((idx + 0.5) * pageWidth);
+        scaleInputRange.push((idx + 0.5) * resolvedPageWidth);
         scaleOutputRangeX.push(1.18);
         scaleOutputRangeY.push(0.86);
       }
@@ -199,6 +200,9 @@ export const FloatingBlobNavBar: React.FC<FloatingBlobNavBarProps> = React.memo(
                 onPress={() => handlePress(idx)}
                 activeOpacity={0.78}
                 hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
+                accessibilityRole="tab"
+                accessibilityLabel={tab.label || tab.id}
+                accessibilityState={{ selected: isActive }}
               >
                 <TreegohIcon
                   name={tab.icon}

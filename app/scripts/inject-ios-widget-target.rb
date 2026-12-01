@@ -18,18 +18,57 @@ ios_dir = File.join(app_dir, 'ios')
 proj_path = File.join(ios_dir, 'Treegoh.xcodeproj')
 widget_src_dir = File.join(app_dir, 'ios-widget')
 widget_dest_dir = File.join(ios_dir, 'TreegohWidgetExtension')
+native_src_dir = File.join(app_dir, 'ios-native')
+main_app_dir = File.join(ios_dir, 'Treegoh')
 
 unless File.exist?(proj_path)
-  puts "[TreegohWidget] No se encontró #{proj_path}, omitiendo inyección."
+  puts "[TreegohNative] No se encontró #{proj_path}, omitiendo inyección."
   exit 0
 end
 
+project = Xcodeproj::Project.open(proj_path)
+main_target = project.targets.find { |t| t.name == 'Treegoh' } || project.targets.first
+
+# ------------------------------------------------------------------------------
+# 1. Inyección del grabador nativo de voz larga duración (TreegohVoiceRecorder.m)
+# ------------------------------------------------------------------------------
+voice_src_file = File.join(native_src_dir, 'TreegohVoiceRecorder.m')
+if File.exist?(voice_src_file) && Dir.exist?(main_app_dir)
+  voice_dest_file = File.join(main_app_dir, 'TreegohVoiceRecorder.m')
+  FileUtils.cp(voice_src_file, voice_dest_file)
+
+  main_group = project.main_group.find_subpath('Treegoh', true)
+  already_in_sources = main_target.source_build_phase.files.any? do |bf|
+    bf.file_ref && bf.file_ref.path && bf.file_ref.path.end_with?('TreegohVoiceRecorder.m')
+  end
+
+  unless already_in_sources
+    voice_file_ref = main_group.new_file('TreegohVoiceRecorder.m')
+    main_target.source_build_phase.add_file_reference(voice_file_ref, true)
+    puts "[TreegohVoice] Módulo nativo TreegohVoiceRecorder.m inyectado en target Treegoh."
+  else
+    puts "[TreegohVoice] TreegohVoiceRecorder.m ya estaba presente en target Treegoh."
+  end
+
+  has_avfoundation = main_target.frameworks_build_phase.files.any? do |bf|
+    bf.file_ref && bf.file_ref.name == 'AVFoundation.framework'
+  end
+  unless has_avfoundation
+    av_ref = project.frameworks_group.new_reference('System/Library/Frameworks/AVFoundation.framework')
+    av_ref.name = 'AVFoundation.framework'
+    av_ref.source_tree = 'SDKROOT'
+    main_target.frameworks_build_phase.add_file_reference(av_ref, true)
+  end
+
+  project.save
+end
+
+# ------------------------------------------------------------------------------
+# 2. Inyección del target nativo TreegohWidgetExtension (iOS WidgetKit)
+# ------------------------------------------------------------------------------
 FileUtils.mkdir_p(widget_dest_dir)
 FileUtils.cp(File.join(widget_src_dir, 'TreegohSanctuaryWidget.swift'), File.join(widget_dest_dir, 'TreegohSanctuaryWidget.swift'))
 FileUtils.cp(File.join(widget_src_dir, 'Info.plist'), File.join(widget_dest_dir, 'Info.plist'))
-
-project = Xcodeproj::Project.open(proj_path)
-main_target = project.targets.find { |t| t.name == 'Treegoh' } || project.targets.first
 
 existing_widget = project.targets.find { |t| t.name == 'TreegohWidgetExtension' }
 if existing_widget
@@ -61,8 +100,8 @@ end
 
 # Leer versión del target principal para que coincida exactamente (requisito de App Store Connect)
 main_build_settings = main_target.build_configurations.first.build_settings
-marketing_version = main_build_settings['MARKETING_VERSION'] || '1.0.0'
-project_version = main_build_settings['CURRENT_PROJECT_VERSION'] || '2'
+marketing_version = main_build_settings['MARKETING_VERSION'] || '1.1.0'
+project_version = main_build_settings['CURRENT_PROJECT_VERSION'] || '3'
 
 widget_target.build_configurations.each do |config|
   s = config.build_settings

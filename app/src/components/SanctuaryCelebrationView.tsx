@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   View,
   Text,
@@ -7,10 +7,11 @@ import {
   ScrollView,
   Platform,
   StatusBar,
+  Share,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { OnboardingState } from '../types/onboarding';
+import { OnboardingState, CustomMicroclimate } from '../types/onboarding';
 import { Fonts } from '../constants/theme';
 import { TreegohIcon } from './TreegohIcon';
 import { GlassCardSheen } from './BlobAnimatedCard';
@@ -88,12 +89,7 @@ export const SanctuaryCelebrationView: React.FC<SanctuaryCelebrationViewProps> =
           </View>
 
           <View style={styles.communityBadge}>
-            <View style={styles.communityDotsRow}>
-              <View style={[styles.miniAvatarDot, { backgroundColor: '#B8C9B9' }]} />
-              <View style={[styles.miniAvatarDot, { backgroundColor: '#E29578' }]} />
-              <View style={[styles.miniAvatarDot, { backgroundColor: '#FDFBF7' }]} />
-            </View>
-            <Text style={styles.communityText}>700+ personas conectadas</Text>
+            <Text style={styles.communityText}>Santuario calibrado</Text>
           </View>
         </View>
 
@@ -156,6 +152,9 @@ export const SanctuaryCelebrationView: React.FC<SanctuaryCelebrationViewProps> =
             style={styles.circleShareBtn}
             onPress={() => {
               triggerHaptic();
+              Share.share({
+                message: `He calibrado mi santuario botánico en Treegoh (${primarySpaceName}, ${onboardingData.location.city || 'mi hogar'}).`,
+              }).catch(() => {});
             }}
             activeOpacity={0.8}
           >

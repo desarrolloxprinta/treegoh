@@ -107,7 +107,40 @@ async function run() {
   await fgCanvas.writeAsync(fgPath);
   console.log(`✅ [Treegoh] Generado assets/android-icon-foreground.png (Centrado en zona segura 72%)`);
 
-  console.log('🎉 [Treegoh] ¡Todos los iconos oficiales de branding de Treegoh han sido sincronizados con éxito!');
+  // 5. Generate Alternate iOS Icons: icon-thirsty.png & icon-blooming.png
+  // Thirsty: warm alert tone (terracotta / ochre warmth #E8D3C4)
+  const thirstyBg = new Jimp(1024, 1024, 0xE8D3C4FF);
+  const thirstyGraphic = scaledFavicon.clone().color([
+    { apply: 'saturate', params: [10] },
+    { apply: 'tint', params: ['#C27803', 12] }
+  ]);
+  thirstyBg.composite(thirstyGraphic, 0, 0);
+  const thirstyPath = path.join(ASSETS_DIR, 'icon-thirsty.png');
+  await thirstyBg.writeAsync(thirstyPath);
+  console.log(`✅ [Treegoh] Generado assets/icon-thirsty.png (Icono alternativo iOS de sed/alerta)`);
+
+  const faviconThirstyPath = path.join(ASSETS_DIR, 'favicon-thirsty.png');
+  const faviconThirstyImg = thirstyBg.clone().resize(48, 48, Jimp.RESIZE_BICUBIC);
+  await faviconThirstyImg.writeAsync(faviconThirstyPath);
+  console.log(`✅ [Treegoh] Generado assets/favicon-thirsty.png (Favicon web alternativo)`);
+
+  // Blooming: lush botanical emerald radiance (#D8ECD0)
+  const bloomingBg = new Jimp(1024, 1024, 0xD8ECD0FF);
+  const bloomingGraphic = scaledFavicon.clone().color([
+    { apply: 'saturate', params: [15] },
+    { apply: 'tint', params: ['#22C55E', 10] }
+  ]);
+  bloomingBg.composite(bloomingGraphic, 0, 0);
+  const bloomingPath = path.join(ASSETS_DIR, 'icon-blooming.png');
+  await bloomingBg.writeAsync(bloomingPath);
+  console.log(`✅ [Treegoh] Generado assets/icon-blooming.png (Icono alternativo iOS floreciente/racha)`);
+
+  const faviconBloomingPath = path.join(ASSETS_DIR, 'favicon-blooming.png');
+  const faviconBloomingImg = bloomingBg.clone().resize(48, 48, Jimp.RESIZE_BICUBIC);
+  await faviconBloomingImg.writeAsync(faviconBloomingPath);
+  console.log(`✅ [Treegoh] Generado assets/favicon-blooming.png (Favicon web floreciente)`);
+
+  console.log('🎉 [Treegoh] ¡Todos los iconos oficiales y alternativos de Treegoh han sido sincronizados con éxito!');
 }
 
 if (require.main === module) {

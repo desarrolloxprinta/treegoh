@@ -26,12 +26,13 @@ interface BotanicalMessageViewProps {
   message: AssistantMessage;
   isLatestAssistant?: boolean;
   isSpeakingThis?: boolean;
-  onPlayVoice?: (text: string, messageId?: string) => void;
+  onPlayVoice?: (text: string, messageId?: string, localAudioUri?: string) => void;
 }
 
 interface ParsedBlock {
-  type: 'h1' | 'h2' | 'h3' | 'quote' | 'bullet' | 'paragraph';
+  type: 'h1' | 'h2' | 'h3' | 'quote' | 'bullet' | 'numbered' | 'paragraph';
   rawText: string;
+  prefix?: string;
 }
 
 function formatDurationBadge(seconds?: number, fallbackText?: string): string {
@@ -106,6 +107,13 @@ export const BotanicalMessageView: React.FC<BotanicalMessageViewProps> = React.m
           type: 'bullet',
           rawText: trimmed.replace(/^[•\-*]\s+/, ''),
         });
+      } else if (/^\d+[.)]\s+/.test(trimmed)) {
+        const numMatch = trimmed.match(/^(\d+[.)])\s+(.*)$/);
+        result.push({
+          type: 'numbered',
+          prefix: numMatch?.[1] || '•',
+          rawText: numMatch?.[2] || trimmed,
+        });
       } else {
         result.push({ type: 'paragraph', rawText: trimmed });
       }
@@ -165,7 +173,7 @@ export const BotanicalMessageView: React.FC<BotanicalMessageViewProps> = React.m
                 styles.voiceNotePlayCircleUser,
                 isSpeakingThis && styles.voiceNotePlayCircleActive,
               ]}
-              onPress={() => onPlayVoice?.(message.text, message.id)}
+              onPress={() => onPlayVoice?.(message.text, message.id, message.localAudioUri)}
               activeOpacity={0.82}
             >
               <TreegohIcon
@@ -382,6 +390,22 @@ export const BotanicalMessageView: React.FC<BotanicalMessageViewProps> = React.m
               return (
                 <View key={`blk_${bIdx}`} style={styles.bulletRow}>
                   <View style={styles.bulletDot} />
+                  <View style={styles.bulletTextContainer}>
+                    {renderRichInlineText(
+                      block.rawText,
+                      styles.paragraphText,
+                      styles.paragraphBoldText,
+                      styles.paragraphItalicText
+                    )}
+                  </View>
+                </View>
+              );
+            }
+
+            if (block.type === 'numbered') {
+              return (
+                <View key={`blk_${bIdx}`} style={styles.bulletRow}>
+                  <Text style={styles.numberedIndex}>{block.prefix}</Text>
                   <View style={styles.bulletTextContainer}>
                     {renderRichInlineText(
                       block.rawText,
@@ -640,6 +664,14 @@ const styles = StyleSheet.create({
     borderRadius: 2.5,
     backgroundColor: '#86EFAC',
     marginTop: 10,
+  },
+  numberedIndex: {
+    fontFamily: Fonts.regular,
+    fontSize: 15,
+    fontWeight: '400',
+    color: '#86EFAC',
+    lineHeight: 25,
+    minWidth: 20,
   },
   bulletTextContainer: {
     flex: 1,

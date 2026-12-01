@@ -47,8 +47,7 @@ import { Fonts, Colors } from '../constants/theme';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 const LOADING_PHRASES = [
-  'Sincronizando coordenadas y brújula solar',
-  'Calculando fotoperiodo estacional y VPD',
+  'Preparando la luz de tu hogar',
   'Abriendo tu santuario botánico',
 ];
 
@@ -59,7 +58,7 @@ interface TreegohAnimatedSplashScreenProps {
 
 export const TreegohAnimatedSplashScreen: React.FC<TreegohAnimatedSplashScreenProps> = ({
   onFinish,
-  durationMs = 2600,
+  durationMs = 1250,
 }) => {
   const [phraseIndex, setPhraseIndex] = useState(0);
 
@@ -98,10 +97,10 @@ export const TreegohAnimatedSplashScreen: React.FC<TreegohAnimatedSplashScreenPr
   };
 
   const finishSplash = () => {
-    containerOpacity.value = withTiming(0, { duration: 380, easing: Easing.out(Easing.quad) }, () => {
+    containerOpacity.value = withTiming(0, { duration: 280, easing: Easing.out(Easing.quad) }, () => {
       runOnJS(onFinish)();
     });
-    containerScale.value = withTiming(1.04, { duration: 380, easing: Easing.out(Easing.quad) });
+    containerScale.value = withTiming(1.03, { duration: 280, easing: Easing.out(Easing.quad) });
   };
 
   useEffect(() => {
@@ -135,48 +134,36 @@ export const TreegohAnimatedSplashScreen: React.FC<TreegohAnimatedSplashScreenPr
     ringsOpacity.value = withTiming(1, { duration: 700, easing: Easing.out(Easing.cubic) });
     ringsScale.value = withSpring(1, { damping: 16, stiffness: 85 });
 
-    // 4. Emersión del brote botánico central (280ms)
+    // 4. Emersión ágil del brote botánico central (120ms)
     const t1 = setTimeout(() => {
-      emblemOpacity.value = withTiming(1, { duration: 600, easing: Easing.out(Easing.cubic) });
-      emblemScale.value = withSpring(1, { damping: 13, stiffness: 100 });
+      emblemOpacity.value = withTiming(1, { duration: 380, easing: Easing.out(Easing.cubic) });
+      emblemScale.value = withSpring(1, { damping: 14, stiffness: 125 });
       triggerHaptic(Haptics.ImpactFeedbackStyle.Light);
-    }, 280);
+    }, 120);
 
-    // 5. Revelación del logotipo oficial tipográfico (600ms)
+    // 5. Revelación del logotipo oficial tipográfico (260ms)
     const t2 = setTimeout(() => {
-      logoOpacity.value = withTiming(1, { duration: 750, easing: Easing.bezier(0.16, 1, 0.3, 1) });
-      logoTranslateY.value = withSpring(0, { damping: 15, stiffness: 90 });
-    }, 600);
+      logoOpacity.value = withTiming(1, { duration: 420, easing: Easing.bezier(0.16, 1, 0.3, 1) });
+      logoTranslateY.value = withSpring(0, { damping: 16, stiffness: 115 });
+    }, 260);
 
-    // 6. Subtítulo y primera frase (900ms)
+    // 6. Subtítulo y progreso inicial (420ms)
     const t3 = setTimeout(() => {
-      subtitleOpacity.value = withTiming(1, { duration: 600, easing: Easing.out(Easing.quad) });
-      progressBarWidth.value = withTiming(0.35, { duration: 600, easing: Easing.out(Easing.quad) });
-    }, 900);
+      subtitleOpacity.value = withTiming(1, { duration: 350, easing: Easing.out(Easing.quad) });
+      progressBarWidth.value = withTiming(0.52, { duration: 380, easing: Easing.out(Easing.quad) });
+    }, 420);
 
-    // 7. Transición dinámica a frase 2 (estilo Lemonade: 1500ms)
+    // 7. Transición rápida a frase final (820ms)
     const t4 = setTimeout(() => {
       phraseOpacity.value = withSequence(
-        withTiming(0, { duration: 180 }),
-        withTiming(1, { duration: 280 })
+        withTiming(0, { duration: 120 }),
+        withTiming(1, { duration: 200 })
       );
       setPhraseIndex(1);
-      progressBarWidth.value = withTiming(0.72, { duration: 650, easing: Easing.out(Easing.quad) });
-      triggerHaptic(Haptics.ImpactFeedbackStyle.Light);
-    }, 1500);
+      progressBarWidth.value = withTiming(1.0, { duration: 360, easing: Easing.out(Easing.quad) });
+    }, 820);
 
-    // 8. Transición a frase final 3 (2100ms)
-    const t5 = setTimeout(() => {
-      phraseOpacity.value = withSequence(
-        withTiming(0, { duration: 180 }),
-        withTiming(1, { duration: 280 })
-      );
-      setPhraseIndex(2);
-      progressBarWidth.value = withTiming(1.0, { duration: 400, easing: Easing.out(Easing.quad) });
-      triggerHaptic(Haptics.ImpactFeedbackStyle.Medium);
-    }, 2100);
-
-    // 9. Cierre automático y transición fluida hacia el Santuario
+    // 8. Cierre automático ágil hacia la app
     const autoExitTimer = setTimeout(() => {
       finishSplash();
     }, durationMs);
@@ -186,7 +173,6 @@ export const TreegohAnimatedSplashScreen: React.FC<TreegohAnimatedSplashScreenPr
       clearTimeout(t2);
       clearTimeout(t3);
       clearTimeout(t4);
-      clearTimeout(t5);
       clearTimeout(autoExitTimer);
     };
   }, []);

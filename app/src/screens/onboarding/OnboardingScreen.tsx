@@ -38,10 +38,7 @@ import {
   firebaseSignIn,
   fetchSanctuaryFromCloud,
 } from '../../services/firebaseAuthService';
-import {
-  promptGoogleSignIn,
-  connectGoogleAccountDirect,
-} from '../../services/googleAuthService';
+import { promptGoogleSignIn } from '../../services/googleAuthService';
 
 const { width } = Dimensions.get('window');
 
@@ -68,6 +65,10 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
 
   const [pageWidth, setPageWidth] = useState<number>(windowWidth);
   const [step, setStep] = useState(1);
+  const [visitedSteps, setVisitedSteps] = useState<Record<number, boolean>>({
+    1: true,
+    2: true,
+  });
   const stepRef = useRef(1);
   const isProgrammaticScrollRef = useRef(false);
   const programmaticTimerRef = useRef<any>(null);
@@ -131,8 +132,8 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
     spaces: [],
     customMicroclimates: [],
     safetyFilter: {
-      hasPets: true,
-      petTypes: ['gato'],
+      hasPets: false,
+      petTypes: [],
       hasChildren: false,
     },
     currentStep: 1,
@@ -182,13 +183,13 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
     } catch (_e) {}
   };
 
-  const navigateToStep = (targetStep: number) => {
+  const navigateToStep = (targetStep: number, bypassAuthCheck: boolean = false) => {
     if (targetStep < 1 || targetStep > 7) return;
 
-    // BLOQUEO ESTRICTO: Prohibido avanzar al Paso 3 o más sin cuenta Firebase autenticada
-    if (targetStep > 2 && !state.account?.uid) {
+    // Requiere sesión (cuenta o invitado) para avanzar al Paso 3 o superior
+    if (targetStep > 2 && !bypassAuthCheck && !state.account?.uid) {
       triggerHaptic();
-      setAuthErrorMsg('Debes crear tu cuenta botánica o iniciar sesión para acceder al Santuario.');
+      setAuthErrorMsg('Crea tu cuenta, inicia sesión o elige explorar sin cuenta para continuar.');
       if (stepRef.current !== 2) {
         stepRef.current = 2;
         setStep(2);
@@ -208,6 +209,11 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
 
     stepRef.current = targetStep;
     setStep(targetStep);
+    setVisitedSteps(prev =>
+      prev[targetStep] && prev[Math.min(7, targetStep + 1)]
+        ? prev
+        : { ...prev, [targetStep]: true, [Math.min(7, targetStep + 1)]: true }
+    );
     scrollHorizontalRefTo(horizontalScrollRef, (targetStep - 1) * pageWidth, true);
   };
 
@@ -216,14 +222,14 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
     const offsetX = e.nativeEvent.contentOffset.x;
     const liveStep = Math.min(7, Math.max(1, Math.round(offsetX / pageWidth) + 1));
 
-    // Bloqueo estricto de swipe sin autenticación
+    // Bloqueo de swipe sin cuenta ni invitado
     if (liveStep > 2 && !state.account?.uid) {
       scrollHorizontalRefTo(horizontalScrollRef, pageWidth, false);
       if (stepRef.current !== 2) {
         stepRef.current = 2;
         setStep(2);
         triggerHaptic();
-        setAuthErrorMsg('Crea tu cuenta o inicia sesión para continuar.');
+        setAuthErrorMsg('Crea tu cuenta, inicia sesión o explora sin cuenta para continuar.');
       }
       return;
     }
@@ -231,6 +237,11 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
     if (liveStep !== stepRef.current) {
       stepRef.current = liveStep;
       setStep(liveStep);
+      setVisitedSteps(prev =>
+        prev[liveStep] && prev[Math.min(7, liveStep + 1)]
+          ? prev
+          : { ...prev, [liveStep]: true, [Math.min(7, liveStep + 1)]: true }
+      );
       triggerHaptic();
     }
   };
@@ -241,19 +252,23 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
     const offsetX = e.nativeEvent.contentOffset.x;
     const settledStep = Math.min(7, Math.max(1, Math.round(offsetX / pageWidth) + 1));
 
-    // Bloqueo estricto de momentum swipe sin autenticación
     if (settledStep > 2 && !state.account?.uid) {
       scrollHorizontalRefTo(horizontalScrollRef, pageWidth, true);
       stepRef.current = 2;
       setStep(2);
       triggerHaptic();
-      setAuthErrorMsg('Crea tu cuenta o inicia sesión para continuar.');
+      setAuthErrorMsg('Crea tu cuenta, inicia sesión o explora sin cuenta para continuar.');
       return;
     }
 
     if (settledStep !== stepRef.current) {
       stepRef.current = settledStep;
       setStep(settledStep);
+      setVisitedSteps(prev =>
+        prev[settledStep] && prev[Math.min(7, settledStep + 1)]
+          ? prev
+          : { ...prev, [settledStep]: true, [Math.min(7, settledStep + 1)]: true }
+      );
       triggerHaptic();
     }
   };
@@ -503,15 +518,19 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
     );
   };
 
-  // FLECHA CIRCULAR DE AVANCE EN FLUJO (SOLO PARA PASOS 3–7, CERO FIXED, CERO GLOW EN BOTÓN)
-  const renderInFlowNextArrow = (onPressAction: () => void = nextStep) => (
+  // BOTÓN PRINCIPAL DE AVANCE EN FLUJO (ETIQUETA CLARA + FLECHA, CERO FIXED)
+  const renderInFlowNextArrow = (
+    onPressAction: () => void = nextStep,
+    label: string = 'Continuar'
+  ) => (
     <View style={styles.inFlowArrowFooter}>
       <TouchableOpacity
-        style={styles.inFlowNextArrowCircle}
+        style={styles.inFlowPrimaryContinueBtn}
         onPress={onPressAction}
-        activeOpacity={0.82}
+        activeOpacity={0.85}
       >
-        <TreegohIcon name="flecha_adelante" size={23} color="#2C2A28" glow={false} />
+        <Text style={styles.inFlowPrimaryContinueText}>{label}</Text>
+        <TreegohIcon name="flecha_adelante" size={18} color="#2C2A28" glow={false} />
       </TouchableOpacity>
     </View>
   );
@@ -550,10 +569,10 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
               <TreegohLogo width={200} height={54} color="#FFFFFF" />
             </View>
             <Text style={styles.welcomeTitleBig}>
-              Cuidado botánico inteligente{'\n'}para espacios vivos
+              Tu hogar y tus plantas,{'\n'}en equilibrio real
             </Text>
             <Text style={styles.welcomeSubLarge}>
-              Conecta con el ritmo natural de tus plantas mediante biométrica óptica y microclimas de luz.
+              Mide la luz natural de cada rincón, diagnostica tus hojas con IA y recibe alertas exactas de riego.
             </Text>
           </View>
         </BlobAnimatedCard>
@@ -575,7 +594,7 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
               }}
               activeOpacity={0.85}
             >
-              <Text style={styles.btnTidePrimaryPillText}>Comenzar exploración</Text>
+              <Text style={styles.btnTidePrimaryPillText}>Comenzar</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -605,24 +624,41 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
     const experienceOptions: Array<{
       id: BotanicalExperienceLevel;
       title: string;
-      sub: string;
     }> = [
-      {
-        id: 'principiante',
-        title: 'Principiante Entusiasta',
-        sub: 'Quiero evitar errores de riego y asegurar la supervivencia.',
-      },
-      {
-        id: 'habitual',
-        title: 'Cuidador Habitual',
-        sub: 'Tengo varias plantas vivas y quiero optimizar su floración.',
-      },
-      {
-        id: 'experto',
-        title: 'Coleccionista Avanzado',
-        sub: 'Manejo aráceas/raras, fotoperiodo DLI y control estricto de VPD.',
-      },
+      { id: 'principiante', title: 'Principiante' },
+      { id: 'habitual', title: 'Habitual' },
+      { id: 'experto', title: 'Experto' },
     ];
+
+    const handleContinueAsGuest = () => {
+      triggerHaptic();
+      const now = new Date().toISOString();
+      const guestName = inputDisplayName.trim() || 'Mi Santuario';
+      setState(prev => ({
+        ...prev,
+        isGuest: true,
+        account: {
+          uid: `guest_${Date.now()}`,
+          authProvider: 'guest',
+          displayName: guestName,
+          email: '',
+          photoURL: null,
+          experienceLevel: selectedExperienceLevel,
+          isGuest: true,
+          createdAt: now,
+          lastLoginAt: now,
+        },
+      }));
+      setAuthErrorMsg(null);
+      isProgrammaticScrollRef.current = true;
+      stepRef.current = 3;
+      setStep(3);
+      setVisitedSteps(prev => ({ ...prev, 3: true, 4: true }));
+      scrollHorizontalRefTo(horizontalScrollRef, 2 * pageWidth, true);
+      setTimeout(() => {
+        isProgrammaticScrollRef.current = false;
+      }, 480);
+    };
 
     const finalizeGoogleSignIn = async (user: any) => {
       try {
@@ -642,7 +678,7 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
           account: {
             uid: user.uid,
             authProvider: 'google',
-            displayName: user.displayName || 'Ruy',
+            displayName: user.displayName || 'Cultivador',
             email: user.email,
             photoURL: null,
             experienceLevel: user.experienceLevel || selectedExperienceLevel,
@@ -651,11 +687,18 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
             lastLoginAt: now,
           },
         }));
-        navigateToStep(3);
+        isProgrammaticScrollRef.current = true;
+        stepRef.current = 3;
+        setStep(3);
+        setVisitedSteps(prev => ({ ...prev, 3: true, 4: true }));
+        scrollHorizontalRefTo(horizontalScrollRef, 2 * pageWidth, true);
+        setTimeout(() => {
+          isProgrammaticScrollRef.current = false;
+        }, 480);
       } catch (err: any) {
         setIsSubmittingAuth(false);
         setAuthProviderActive(null);
-        setAuthErrorMsg(err?.message || 'Error al sincronizar con el santuario en la nube.');
+        setAuthErrorMsg(err?.message || 'Error al sincronizar con tu cuenta en la nube.');
       }
     };
 
@@ -666,60 +709,21 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
       setAuthErrorMsg(null);
 
       try {
-        // Intento 1: Diálogo interactivo de Google OAuth
         const gRes = await promptGoogleSignIn(selectedExperienceLevel);
         if (gRes.ok && gRes.user) {
           await finalizeGoogleSignIn(gRes.user);
           return;
         }
 
-        // Intento 2: Si el popup se cerró o canceló en Expo Go,
-        // vinculamos directamente con la cuenta de Google verificada sin pedir ningún formulario
-        const directRes = await connectGoogleAccountDirect({
-          email: 'ruy.dejesus4@gmail.com',
-          displayName: 'Ruy',
-          experienceLevel: selectedExperienceLevel,
-        });
-
-        if (directRes.ok && directRes.user) {
-          await finalizeGoogleSignIn(directRes.user);
-          return;
-        }
-
         setIsSubmittingAuth(false);
         setAuthProviderActive(null);
-        setAuthErrorMsg('No se pudo completar la vinculación con Google.');
+        setAuthErrorMsg(
+          gRes.error || 'Inicio de sesión con Google cancelado. Puedes usar correo o explorar sin cuenta.'
+        );
       } catch (err: any) {
         setIsSubmittingAuth(false);
         setAuthProviderActive(null);
-        setAuthErrorMsg(err?.message || 'Error al conectar con Google.');
-      }
-    };
-
-    const handleConnectDirectGoogle = async (email: string, name: string) => {
-      triggerHaptic();
-      setIsSubmittingAuth(true);
-      setAuthProviderActive('google');
-      setAuthErrorMsg(null);
-
-      try {
-        const directRes = await connectGoogleAccountDirect({
-          email,
-          displayName: name,
-          experienceLevel: selectedExperienceLevel,
-        });
-
-        if (directRes.ok && directRes.user) {
-          await finalizeGoogleSignIn(directRes.user);
-        } else {
-          setIsSubmittingAuth(false);
-          setAuthProviderActive(null);
-          setAuthErrorMsg('Error al conectar la cuenta de Google.');
-        }
-      } catch (err: any) {
-        setIsSubmittingAuth(false);
-        setAuthProviderActive(null);
-        setAuthErrorMsg(err?.message || 'Error al conectar con Google.');
+        setAuthErrorMsg(err?.message || 'No se pudo conectar con Google en este momento.');
       }
     };
 
@@ -773,7 +777,7 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
           isGuest: false,
           account: userAccount,
         }));
-        navigateToStep(3);
+        navigateToStep(3, true);
       } catch (err: any) {
         setIsSubmittingAuth(false);
         setAuthErrorMsg(err?.message || 'Error al registrar el perfil.');
@@ -826,7 +830,7 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
               createdAt: now,
             },
           }));
-          navigateToStep(3);
+          navigateToStep(3, true);
         }
       } catch (err: any) {
         setIsSubmittingAuth(false);
@@ -861,7 +865,7 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
               </Text>
             </View>
 
-            {/* BOTÓN CREAR CUENTA / INICIAR SESIÓN CON GOOGLE (CON LOGO OFICIAL GOOGLE) */}
+            {/* BOTÓN CREAR CUENTA / INICIAR SESIÓN CON GOOGLE */}
             <TouchableOpacity
               style={styles.googleAuthBtnPill}
               onPress={handleGoogleAuth}
@@ -880,30 +884,6 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
                   </Text>
                 </View>
               )}
-            </TouchableOpacity>
-
-            {/* TARJETA 1-TAP VINCULACIÓN DIRECTA GOOGLE (CERO FORMULARIOS MANUALES) */}
-            <TouchableOpacity
-              style={styles.googleQuickPillCard}
-              onPress={() => handleConnectDirectGoogle('ruy.dejesus4@gmail.com', 'Ruy')}
-              disabled={isSubmittingAuth}
-              activeOpacity={0.82}
-            >
-              <View style={styles.googleQuickLeft}>
-                <View style={styles.googleSmallIconCircle}>
-                  <TreegohIcon name="google" size={16} glow={false} />
-                </View>
-                <View style={styles.googleQuickInfo}>
-                  <Text style={styles.googleQuickUserText}>Ruy</Text>
-                  <Text style={styles.googleQuickEmailText}>ruy.dejesus4@gmail.com</Text>
-                </View>
-              </View>
-              <View style={styles.googleQuickRightPill}>
-                <Text style={styles.googleQuickActionLabel}>
-                  {profileFormMode === 'login' ? 'Entrar' : 'Vincular'}
-                </Text>
-                <TreegohIcon name="flecha_adelante" size={13} color="#2C2A28" glow={false} />
-              </View>
             </TouchableOpacity>
 
             {/* SEPARADOR SUTIL */}
@@ -967,16 +947,15 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
                 <>
                   {/* CAMPO NOMBRE DE CULTIVADOR */}
                   <View style={styles.profileFieldWrap}>
-                    <Text style={styles.profileFieldLabel}>
-                      Nombre o apodo de cultivador *
-                    </Text>
+                    <Text style={styles.profileFieldLabel}>Tu nombre *</Text>
                     <TextInput
                       style={styles.profileInput}
-                      placeholder="Ej: Ruy, Jardín de Elena, Carlos..."
+                      placeholder="Ej: Elena, Carlos, Laura..."
                       placeholderTextColor="rgba(255, 255, 255, 0.40)"
                       value={inputDisplayName}
                       onChangeText={setInputDisplayName}
                       autoCorrect={false}
+                      returnKeyType="next"
                     />
                   </View>
 
@@ -992,12 +971,13 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
                       keyboardType="email-address"
                       autoCapitalize="none"
                       autoCorrect={false}
+                      returnKeyType="next"
                     />
                   </View>
 
                   {/* CAMPO CONTRASEÑA */}
                   <View style={styles.profileFieldWrap}>
-                    <Text style={styles.profileFieldLabel}>Contraseña de acceso *</Text>
+                    <Text style={styles.profileFieldLabel}>Contraseña *</Text>
                     <TextInput
                       style={styles.profileInput}
                       placeholder="Mínimo 6 caracteres"
@@ -1006,44 +986,38 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
                       onChangeText={setInputPassword}
                       secureTextEntry={true}
                       autoCapitalize="none"
+                      returnKeyType="done"
                     />
                   </View>
 
-                  {/* NIVEL DE EXPERIENCIA */}
+                  {/* NIVEL DE EXPERIENCIA COMPACTO EN PÍLDORAS */}
                   <View style={styles.profileFieldWrap}>
-                    <Text style={styles.profileFieldLabel}>
-                      Nivel de experiencia botánica:
-                    </Text>
-                    <View style={styles.experienceCardsCol}>
+                    <Text style={styles.profileFieldLabel}>Tu nivel con plantas</Text>
+                    <View style={styles.experiencePillsRow}>
                       {experienceOptions.map(exp => {
                         const isSelected = selectedExperienceLevel === exp.id;
                         return (
                           <TouchableOpacity
                             key={exp.id}
                             style={[
-                              styles.experienceOptionCard,
-                              isSelected && styles.experienceOptionCardSelected,
+                              styles.experiencePillChip,
+                              isSelected && styles.experiencePillChipSelected,
                             ]}
                             onPress={() => {
                               triggerHaptic();
                               setSelectedExperienceLevel(exp.id);
                             }}
-                            activeOpacity={0.8}
+                            activeOpacity={0.82}
                           >
-                            <View style={styles.expHeaderRow}>
-                              <Text
-                                style={[
-                                  styles.expTitle,
-                                  isSelected && styles.expTitleSelected,
-                                ]}
-                              >
-                                {exp.title}
-                              </Text>
-                              {isSelected && (
-                                <View style={styles.expRadioActiveDot} />
-                              )}
-                            </View>
-                            <Text style={styles.expSub}>{exp.sub}</Text>
+                            <Text
+                              style={[
+                                styles.experiencePillChipText,
+                                isSelected && styles.experiencePillChipTextSelected,
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {exp.title}
+                            </Text>
                           </TouchableOpacity>
                         );
                       })}
@@ -1128,62 +1102,18 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
               )}
             </View>
 
-            {/* BOTÓN RÁPIDO DE MODO TEST EN EXPO GO */}
+            {/* OPCIÓN LIMPIA DE EXPLORACIÓN SIN CUENTA (REDUCE FRICCIÓN EN ONBOARDING) */}
             <TouchableOpacity
-              style={styles.quickTestModeBtn}
-              onPress={() => {
-                triggerHaptic();
-                onComplete({
-                  account: {
-                    uid: 'test_user_treegoh_dev',
-                    displayName: 'Cultivador',
-                    email: 'cultivador@treegoh.app',
-                    experienceLevel: 'intermedio',
-                    photoURL: null,
-                  },
-                  location: {
-                    city: 'Madrid',
-                    latitude: 40.4168,
-                    longitude: -3.7038,
-                  },
-                  spaces: ['Salón Principal', 'Terraza Sur', 'Dormitorio'],
-                  customMicroclimates: [
-                    {
-                      id: 'salon_principal',
-                      name: 'Salón Principal',
-                      roomType: 'Salón',
-                      orientation: 'Sur' as any,
-                      headingDegrees: 180,
-                      windowDistance: 'media_distancia',
-                      estimatedLux: 3400,
-                      thermalRisks: { nearRadiator: false, nearAC: false, drafts: false },
-                      humidityLevel: 'media',
-                      habitabilityScore: 94,
-                      verdict: 'Excelente iluminación natural difusa.',
-                      recommendedSpecies: ['Monstera deliciosa', 'Ficus lyrata'],
-                      preventiveTips: ['Girar 90° cada 15 días'],
-                    },
-                  ],
-                  safetyFilter: { hasPets: false, petTypes: [] },
-                  assignedAvatar: {
-                    species: 'Monstera Deliciosa',
-                    scientificName: 'Monstera deliciosa',
-                    alias: 'Monstera del Rincón',
-                    imageUrl: 'https://images.unsplash.com/photo-1614594975525-e45190c55d0b?auto=format&fit=crop&w=600&q=80',
-                    trait: 'Icono del santuario botánico',
-                  },
-                  isGuest: false,
-                });
-              }}
+              style={styles.guestExploreBtn}
+              onPress={handleContinueAsGuest}
               activeOpacity={0.8}
             >
-              <TreegohIcon name="check_verificado" size={14} color="#86EFAC" glow={false} />
-              <Text style={styles.quickTestModeText}>Activar Santuario de Test Inmediato</Text>
+              <Text style={styles.guestExploreBtnText}>Explorar primero sin crear cuenta</Text>
             </TouchableOpacity>
           </View>
 
           <Text style={styles.legalDisclaimerText}>
-            Tus datos de cultivo y microclimas se encriptan y sincronizan en la nube.
+            Puedes vincular tu cuenta más adelante desde Ajustes para sincronizar en la nube.
           </Text>
         </ScrollView>
       </View>
@@ -1330,7 +1260,7 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
           <View style={styles.headerTextBlock}>
             <Text style={styles.tideMainTitle}>¿Dónde viven{'\n'}tus plantas?</Text>
             <Text style={styles.tideSubTitle}>
-              Geolocalización precisa para deducir el azimut solar anual, la presión VPD y la dureza del agua.
+              Ajustaremos automáticamente la trayectoria solar, la humedad exterior y la dureza del agua en tu ciudad.
             </Text>
           </View>
 
@@ -1522,33 +1452,6 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
                     <Text style={styles.changeCityPillText}>Cambiar ciudad</Text>
                   </TouchableOpacity>
                 </ScrollView>
-              </View>
-            </BlobAnimatedCard>
-
-            {/* Card 2: Bioclima VPD & Astronomía */}
-            <BlobAnimatedCard
-              scrollX={outerScrollX}
-              pageIndex={3}
-              pageWidth={pageWidth}
-              cardIndex={1}
-              isActivePage={step === 4}
-            >
-              <View style={styles.compactGlassCard}>
-                <GlassCardSheen />
-
-                <View style={styles.compactCardTopRow}>
-                  <View style={styles.cleanIconWrap}>
-                    <TreegohIcon name="humedad_vpd" size={28} color="#FFFFFF" glow={true} />
-                  </View>
-                  <View style={styles.vpdActiveBadge}>
-                    <Text style={styles.vpdActiveText}>Bioclima Activo</Text>
-                  </View>
-                </View>
-
-                <Text style={styles.gridCardTitle}>Déficit de Presión de Vapor (VPD)</Text>
-                <Text style={styles.gridCardSub}>
-                  Treegoh vincula tu coordenada GPS y altura real al ciclo solar anual para configurar cada espacio de tu hogar.
-                </Text>
               </View>
             </BlobAnimatedCard>
           </View>
@@ -1789,9 +1692,14 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
     );
   };
 
-  // FASE 7: IDENTIDAD BOTÁNICA Y ENTRADA AL SANTUARIO
+  // FASE 7: RESUMEN PERSONALIZADO Y ENTRADA DIRECTA AL SANTUARIO
   const renderScreen7 = () => {
     const spacesCount = (state.customMicroclimates || []).length;
+    const displayUser = state.account?.displayName?.trim();
+    const petsSummary = state.safetyFilter.hasPets
+      ? `Protegido (${(state.safetyFilter.petTypes || []).join(', ')})`
+      : 'Catálogo completo';
+
     return (
       <View style={[styles.phasePage, { width: pageWidth }]}>
         <ScrollView
@@ -1835,17 +1743,21 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
             <View style={styles.avatarAliasBadge}>
               <GlassCardSheen />
               <TreegohIcon
-                name="floracion_fenologia"
-                size={17}
-                color="#FFFFFF"
-                glow={true}
+                name="check_verificado"
+                size={16}
+                color="#86EFAC"
+                glow={false}
               />
-              <Text style={styles.avatarAliasBadgeText}>Identidad botánica inicial asignada</Text>
+              <Text style={styles.avatarAliasBadgeText}>Tu santuario está listo</Text>
             </View>
 
-            <Text style={styles.avatarAliasTitle}>{assignedAvatar.alias}</Text>
+            <Text style={styles.avatarAliasTitle}>
+              {displayUser && displayUser !== 'Mi Santuario'
+                ? `Bienvenido, ${displayUser}`
+                : 'Todo configurado'}
+            </Text>
             <Text style={styles.avatarScientificSubtitle}>
-              {assignedAvatar.scientificName} · {assignedAvatar.species}
+              {state.location.city} · {state.location.waterHardness.split(' ')[0]}
             </Text>
           </BlobAnimatedCard>
 
@@ -1859,18 +1771,26 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
           >
             <View style={styles.avatarTraitGlassCard}>
               <GlassCardSheen />
-              <Text style={styles.avatarTraitText}>{assignedAvatar.trait}</Text>
-              <Text style={styles.avatarNoteText}>
-                {spacesCount > 0
-                  ? `${spacesCount} ${
-                      spacesCount === 1 ? 'espacio calibrado' : 'espacios calibrados'
-                    } en tu hogar y perfil bioclimático listo.`
-                  : 'Tus microclimas y preferencias han sido configurados con éxito.'}
-              </Text>
+              <View style={styles.summaryRowItem}>
+                <Text style={styles.summaryRowLabel}>Espacios calibrados</Text>
+                <Text style={styles.summaryRowValue}>
+                  {spacesCount > 0 ? `${spacesCount}` : 'Salón inicial'}
+                </Text>
+              </View>
+              <View style={styles.summaryRowDivider} />
+              <View style={styles.summaryRowItem}>
+                <Text style={styles.summaryRowLabel}>Filtro de mascotas</Text>
+                <Text style={styles.summaryRowValue}>{petsSummary}</Text>
+              </View>
+              <View style={styles.summaryRowDivider} />
+              <View style={styles.summaryRowItem}>
+                <Text style={styles.summaryRowLabel}>Especie guía</Text>
+                <Text style={styles.summaryRowValue}>{assignedAvatar.species}</Text>
+              </View>
             </View>
           </BlobAnimatedCard>
 
-          {renderInFlowNextArrow()}
+          {renderInFlowNextArrow(nextStep, 'Entrar a mi Santuario')}
         </ScrollView>
       </View>
     );
@@ -2013,11 +1933,11 @@ export const OnboardingScreen: React.FC<Props> = ({ onComplete, onLoginPress }) 
         >
           {renderScreen1()}
           {renderScreen2()}
-          {renderScreen3()}
-          {renderScreen4()}
-          {renderScreen5()}
-          {renderScreen6()}
-          {renderScreen7()}
+          {visitedSteps[3] ? renderScreen3() : <View style={[styles.phasePage, { width: pageWidth }]} />}
+          {visitedSteps[4] ? renderScreen4() : <View style={[styles.phasePage, { width: pageWidth }]} />}
+          {visitedSteps[5] ? renderScreen5() : <View style={[styles.phasePageNoPad, { width: pageWidth }]} />}
+          {visitedSteps[6] ? renderScreen6() : <View style={[styles.phasePage, { width: pageWidth }]} />}
+          {visitedSteps[7] ? renderScreen7() : <View style={[styles.phasePage, { width: pageWidth }]} />}
         </Animated.ScrollView>
       </View>
 
@@ -2226,13 +2146,103 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
   },
 
-  // FLECHA CIRCULAR SIMPLE EN FLUJO (ALINEADA A LA DERECHA BOTTOM)
+  // BOTÓN PRINCIPAL DE AVANCE EN FLUJO (CLARO, ACCESIBLE Y ELEGANTEMENTE ESPACIADO)
   inFlowArrowFooter: {
     width: '100%',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 36,
-    paddingRight: 4,
+    marginTop: 28,
+  },
+  inFlowPrimaryContinueBtn: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 16,
+    paddingHorizontal: 24,
+    borderRadius: 28,
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.98)',
+  },
+  inFlowPrimaryContinueText: {
+    fontFamily: Fonts.regular,
+    fontSize: 15.5,
+    fontWeight: '400',
+    color: '#2C2A28',
+    letterSpacing: 0.15,
+  },
+  experiencePillsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  experiencePillChip: {
+    flex: 1,
+    paddingVertical: 11,
+    paddingHorizontal: 8,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  experiencePillChipSelected: {
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    borderColor: 'rgba(255, 255, 255, 0.72)',
+  },
+  experiencePillChipText: {
+    fontFamily: Fonts.light,
+    fontSize: 13,
+    fontWeight: '300',
+    color: 'rgba(255, 255, 255, 0.68)',
+  },
+  experiencePillChipTextSelected: {
+    fontFamily: Fonts.regular,
+    fontWeight: '400',
+    color: '#FFFFFF',
+  },
+  guestExploreBtn: {
+    marginTop: 14,
+    paddingVertical: 13,
+    paddingHorizontal: 18,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.20)',
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  guestExploreBtnText: {
+    fontFamily: Fonts.light,
+    fontSize: 13.5,
+    fontWeight: '300',
+    color: 'rgba(255, 255, 255, 0.86)',
+    letterSpacing: 0.15,
+  },
+  summaryRowItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+  },
+  summaryRowLabel: {
+    fontFamily: Fonts.light,
+    fontSize: 13.5,
+    fontWeight: '300',
+    color: 'rgba(255, 255, 255, 0.64)',
+  },
+  summaryRowValue: {
+    fontFamily: Fonts.regular,
+    fontSize: 14,
+    fontWeight: '400',
+    color: '#FFFFFF',
+  },
+  summaryRowDivider: {
+    height: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    marginVertical: 4,
   },
   inFlowNextArrowCircle: {
     width: 58,

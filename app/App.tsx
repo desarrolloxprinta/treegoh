@@ -194,49 +194,40 @@ function MainApp() {
 
         if (mounted) {
           if (session && session.isOnboardingDone && session.onboardingData) {
-            const rawSavedName = session.onboardingData.account?.displayName?.trim();
-            const isGenericPlaceholder =
-              !rawSavedName ||
-              rawSavedName.toLowerCase() === 'cultivador' ||
-              rawSavedName.toLowerCase() === 'jardinero';
+            const savedData = session.onboardingData;
             const mergedData: OnboardingState = {
               ...DEFAULT_TEST_SANCTUARY_DATA,
-              ...session.onboardingData,
+              ...savedData,
               account: {
-                ...DEFAULT_TEST_SANCTUARY_DATA.account,
-                ...(session.onboardingData.account || {}),
-                displayName: isGenericPlaceholder ? 'Ruy' : rawSavedName!,
-                email:
-                  !session.onboardingData.account?.email ||
-                  session.onboardingData.account?.email === 'cultivador@treegoh.app'
-                    ? 'ruy.dejesus4@gmail.com'
-                    : session.onboardingData.account.email,
+                authProvider: savedData.account?.authProvider || 'guest',
+                isGuest: savedData.account?.isGuest ?? Boolean(savedData.isGuest),
+                ...(savedData.account || {}),
+                displayName: savedData.account?.displayName?.trim() || 'Mi Santuario',
               },
               location: {
                 ...DEFAULT_TEST_SANCTUARY_DATA.location,
-                ...(session.onboardingData.location || {}),
+                ...(savedData.location || {}),
               },
               safetyFilter: {
                 ...DEFAULT_TEST_SANCTUARY_DATA.safetyFilter,
-                ...(session.onboardingData.safetyFilter || {}),
+                ...(savedData.safetyFilter || {}),
               },
             };
             setUserGardenData(mergedData);
             setIsOnboardingDone(true);
-            setShowCelebration(false); // Entra directo al Santuario sin repetir onboarding
+            setShowCelebration(false);
           } else {
-            // Mantiene activo el test de forma permanente en Expo Go sin desactivarse
-            await persistUserSession(DEFAULT_TEST_SANCTUARY_DATA);
-            setUserGardenData(DEFAULT_TEST_SANCTUARY_DATA);
-            setIsOnboardingDone(true);
+            // Primera visita real: mostrar el Onboarding limpio y personalizado
+            setUserGardenData(null);
+            setIsOnboardingDone(false);
             setShowCelebration(false);
           }
           setFontsReady(true);
         }
       } catch (_e) {
         if (mounted) {
-          setUserGardenData(DEFAULT_TEST_SANCTUARY_DATA);
-          setIsOnboardingDone(true);
+          setUserGardenData(null);
+          setIsOnboardingDone(false);
           setFontsReady(true);
         }
       }
@@ -250,15 +241,16 @@ function MainApp() {
   }, []);
 
   const handleOnboardingComplete = async (data: OnboardingState) => {
-    // 1. Sincronización completa con Google Cloud Firestore (/users/{userId})
-    if (data.account?.uid) {
-      await syncSanctuaryToCloud(data.account.uid, data);
-    }
-    // 2. Persistencia local en disco
+    // 1. Persistencia local inmediata para transición instantánea al Santuario
     await persistUserSession(data);
     setUserGardenData(data);
     setIsOnboardingDone(true);
-    setShowCelebration(true); // Abre la pantalla de consagración estilo TIDE Focus Ends
+    setShowCelebration(false); // El Paso 7 ya integra el resumen y bienvenida sin pantalla redundante
+
+    // 2. Sincronización en la nube en segundo plano si tiene cuenta autenticada
+    if (data.account?.uid && !data.isGuest) {
+      syncSanctuaryToCloud(data.account.uid, data).catch(() => {});
+    }
   };
 
   const handleEnterSanctuary = () => {
@@ -294,11 +286,11 @@ function MainApp() {
         />
       )}
 
-      {/* Splash Screen Cinemático Animado con Microcopy Dinámico (Patrón Lemonade en Mobbin) */}
+      {/* Splash Screen Cinemático Ágil (1.25s con descarte táctil inmediato) */}
       {!splashFinished && (
         <TreegohAnimatedSplashScreen
           onFinish={() => setSplashFinished(true)}
-          durationMs={2600}
+          durationMs={1250}
         />
       )}
     </SafeAreaProvider>

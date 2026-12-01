@@ -65,7 +65,18 @@ import {
 } from '../../services/botanicalAssistantService';
 import { BotanicalMessageView } from '../../components/BotanicalMessageView';
 import { AssistantLoadingPulse } from '../../components/AssistantLoadingPulse';
-import { speakWithElevenLabs, stopVoicePlayback } from '../../services/elevenLabsVoiceService';
+import {
+  speakWithElevenLabs,
+  playLocalAudioUri,
+  stopVoicePlayback,
+} from '../../services/elevenLabsVoiceService';
+import {
+  startVoiceRecording,
+  stopVoiceRecording,
+  cancelVoiceRecording,
+  pollVoiceMetering,
+  transcribeVoiceRecording,
+} from '../../services/voiceCaptureService';
 import { PlantDetailModal } from '../../components/PlantDetailModal';
 import {
   BotanicalCameraBubbleModal,
@@ -88,10 +99,10 @@ import { FloatingBlobNavBar, NavTabItem } from '../../components/FloatingBlobNav
 import { fetchLiveWeather, WeatherData } from '../../services/weatherService';
 
 const NAVIGATION_TABS: NavTabItem[] = [
-  { id: 'inicio', icon: 'luz_natural' },
-  { id: 'experto', icon: 'voz_botanica' },
-  { id: 'espacios', icon: 'espacios_microclimas' },
-  { id: 'enciclopedia', icon: 'biblia_plantas' },
+  { id: 'inicio', icon: 'luz_natural', label: 'Inicio' },
+  { id: 'experto', icon: 'voz_botanica', label: 'Experto' },
+  { id: 'espacios', icon: 'espacios_microclimas', label: 'Espacios' },
+  { id: 'enciclopedia', icon: 'biblia_plantas', label: 'Guía' },
 ];
 
 interface SanctuaryHomeScreenProps {
@@ -111,8 +122,7 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
     const rawName = onboardingData?.account?.displayName?.trim();
     if (
       rawName &&
-      rawName.toLowerCase() !== 'cultivador' &&
-      rawName.toLowerCase() !== 'jardinero' &&
+      rawName.toLowerCase() !== 'mi santuario' &&
       rawName.toLowerCase() !== 'invitado'
     ) {
       return rawName.split(/\s+/)[0];
@@ -121,7 +131,7 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
     if (emailPrefix && emailPrefix.toLowerCase() !== 'cultivador' && emailPrefix.length >= 2) {
       return emailPrefix.charAt(0).toUpperCase() + emailPrefix.slice(1);
     }
-    return 'Ruy';
+    return 'Cultivador';
   }, [onboardingData?.account?.displayName, onboardingData?.account?.email]);
 
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
@@ -222,6 +232,9 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
   const [isSpeakingWithElevenLabs, setIsSpeakingWithElevenLabs] = useState<boolean>(false);
   const [activeSpeakingMsgId, setActiveSpeakingMsgId] = useState<string | null>(null);
   const [isListeningToUserVoice, setIsListeningToUserVoice] = useState<boolean>(false);
+  const [isTranscribingVoice, setIsTranscribingVoice] = useState<boolean>(false);
+  const [voiceRecordSeconds, setVoiceRecordSeconds] = useState<number>(0);
+  const [liveMicLevel, setLiveMicLevel] = useState<number>(0);
   const [typingPulseCount, setTypingPulseCount] = useState<number>(0);
   const [keyboardHeight, setKeyboardHeight] = useState<number>(0);
   const [assistantDockHeight, setAssistantDockHeight] = useState<number>(96);
@@ -238,10 +251,9 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
     tab2: null,
     tab3: null,
   });
-  const voiceListenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const voiceQueryCycleRef = useRef<number>(0);
+  const voiceMeteringIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [assistantSpokenText, setAssistantSpokenText] = useState<string>(
-    `Hola ${userName}. Siento el equilibrio de tu santuario. Puedes consultarme por voz con ElevenLabs, escribir cualquier duda o capturar una foto de tus hojas para diagnosticarlas con el visor óptico.`
+    `Hola ${userName}. Puedes consultarme por voz, escribir cualquier duda o compartir una foto de tus plantas.`
   );
   const [assistantUserQuery, setAssistantUserQuery] = useState<string>('');
   const assistantUserQueryRef = useRef<string>('');
@@ -1661,17 +1673,7 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
   }, [currentSpacePlants, plantListFilter]);
 
   const assistantContext: AssistantSanctuaryContext = useMemo(() => {
-    const allPlantsList: Array<{
-      id?: string;
-      commonName: string;
-      scientificName: string;
-      nickname?: string;
-      wateringStatus: string;
-      daysUntilNextWatering: number;
-      isPetSafe: boolean;
-      spaceName: string;
-      healthAssessment?: string;
-    }> = [];
+    const allPlantsList: AssistantSanctuaryContext['plantsSummary'] = [];
 
     Object.entries(plantsBySpace).forEach(([spName, pList]) => {
       (pList || []).forEach(p => {
@@ -1685,9 +1687,53 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
           isPetSafe: p.isPetSafe,
           spaceName: spName,
           healthAssessment: p.healthAssessment,
+          lastWateredDate: p.lastWateredDate,
+          lastWateredBy: p.lastWateredBy,
+          substrateType: p.substrateType,
+          potDiameterCm: p.potDiameterCm,
+          lightCompatibility: p.lightCompatibility,
+          lightCompatibilityNote: p.lightCompatibilityNote,
+          needsPruning: p.needsPruning,
+          pruningNote: p.pruningNote,
+          needsRepotting: p.needsRepotting,
+          repottingNote: p.repottingNote,
+          needsFertilization: p.needsFertilization,
+          fertilizationNote: p.fertilizationNote,
+          needsCleaning: p.needsCleaning,
+          emergencyAlert: p.emergencyAlert
+            ? {
+                type: p.emergencyAlert.type,
+                message: p.emergencyAlert.message,
+                severity: p.emergencyAlert.severity,
+              }
+            : undefined,
+          notes: p.notes,
+          recentClinicalEvents: Array.isArray(p.clinicalLog)
+            ? p.clinicalLog
+                .slice(-3)
+                .map(ev => `${ev.date?.slice(0, 10) || ''} ${ev.title}${ev.notes ? `: ${ev.notes}` : ''}`.trim())
+            : undefined,
         });
       });
     });
+
+    const formatWindowDistance = (dist?: string) =>
+      dist === 'junto_a_ventana'
+        ? '< 1 m'
+        : dist === 'media_distancia'
+        ? '1–2.5 m'
+        : '> 3 m';
+
+    const spacesSummary = (customSpacesList || []).map(sp => ({
+      name: sp.name,
+      roomType: sp.roomType,
+      estimatedLux: sp.estimatedLux || 3200,
+      orientation: sp.orientation || 'Sur',
+      windowDistance: formatWindowDistance(sp.windowDistance),
+      humidityLevel: sp.humidityLevel,
+      directSunHours: sp.directSunHours,
+      thermalRisks: sp.thermalRisks,
+    }));
 
     return {
       userName,
@@ -1695,19 +1741,29 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
       activeSpaceName: activeSpace?.name || 'Salón Principal',
       activeSpaceLux: activeSpace?.estimatedLux || 3200,
       activeSpaceOrientation: activeSpace?.orientation || 'Sur',
-      activeSpaceWindowDistance:
-        activeSpace?.windowDistance === 'junto_a_ventana'
-          ? '< 1 m'
-          : activeSpace?.windowDistance === 'media_distancia'
-          ? '1–2.5 m'
-          : '> 3 m',
+      activeSpaceWindowDistance: formatWindowDistance(activeSpace?.windowDistance),
       spacesCount: customSpacesList?.length || 0,
+      spacesSummary,
       plantsCount: allPlantsList.length,
       plantsSummary: allPlantsList,
       hasPets: Boolean(onboardingData?.safetyFilter?.hasPets),
       petTypes: onboardingData?.safetyFilter?.petTypes || [],
+      liveWeather: liveWeather
+        ? {
+            temperature: liveWeather.temperature,
+            humidity: liveWeather.humidity,
+            windSpeed: liveWeather.windSpeed,
+            description: liveWeather.description,
+            isRaining: liveWeather.isRaining,
+            isSunny: liveWeather.isSunny,
+          }
+        : undefined,
+      waterHardness: onboardingData?.location?.waterHardness,
+      bioclimaticZone: onboardingData?.location?.bioclimaticZone,
+      experienceLevel: onboardingData?.account?.experienceLevel,
+      goals: onboardingData?.goals,
     };
-  }, [userName, onboardingData, activeSpace, customSpacesList, plantsBySpace]);
+  }, [userName, onboardingData, activeSpace, customSpacesList, plantsBySpace, liveWeather]);
 
   // ============================================================================
   // PÁGINA 0: SANTUARIO (HOME DASHBOARD PRINCIPAL - ESTILO TIDE 2026)
@@ -2070,7 +2126,7 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
               <Text style={styles.tideNowLabel}>Ahora para ti</Text>
             </View>
             <View style={styles.tideNowDotsRow}>
-              {[0, 1, 2, 3].map(dotIdx => (
+              {[0, 1, 2, 3, 4, 5].map(dotIdx => (
                 <View
                   key={`tide_dot_${dotIdx}`}
                   style={[
@@ -2089,17 +2145,17 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
             contentContainerStyle={styles.tideActionsRow}
             onScroll={(e) => {
               const offsetX = e.nativeEvent.contentOffset.x;
-              const idx = Math.min(Math.max(Math.round(offsetX / 160), 0), 3);
+              const idx = Math.min(Math.max(Math.round(offsetX / 150), 0), 5);
               if (idx !== activeTideDot) setActiveTideDot(idx);
             }}
-            scrollEventThrottle={16}
+            scrollEventThrottle={32}
           >
-            {/* Card 1: Riego VPD */}
+            {/* Card 1: Ritmo de Riego */}
             <TouchableOpacity
               style={styles.tideActionGlassCard}
               onPress={() => {
                 triggerHaptic();
-                handleNavTabPress(2);
+                setIsRitualsModalOpen(true);
               }}
               activeOpacity={0.82}
             >
@@ -2108,8 +2164,8 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
                 <TreegohIcon name="riego_hidratacion" size={24} color="#FFFFFF" glow={true} glowColor="#FFFFFF" />
               </View>
               <View style={styles.tideActionTextWrap}>
-                <Text style={styles.tideActionTitle}>Riego VPD</Text>
-                <Text style={styles.tideActionSub}>Déficit de vapor</Text>
+                <Text style={styles.tideActionTitle}>Ritmo de Riego</Text>
+                <Text style={styles.tideActionSub}>Rituales de hoy</Text>
               </View>
             </TouchableOpacity>
 
@@ -2134,7 +2190,7 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
               </View>
             </TouchableOpacity>
 
-            {/* Card 3: Voz Botánica */}
+            {/* Card 3: Experto IA */}
             <TouchableOpacity
               style={styles.tideActionGlassCard}
               onPress={() => {
@@ -2148,8 +2204,8 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
                 <TreegohIcon name="voz_botanica" size={24} color="#FFFFFF" glow={true} glowColor="#FFFFFF" />
               </View>
               <View style={styles.tideActionTextWrap}>
-                <Text style={styles.tideActionTitle}>Voz Botánica</Text>
-                <Text style={styles.tideActionSub}>ElevenLabs</Text>
+                <Text style={styles.tideActionTitle}>Experto IA</Text>
+                <Text style={styles.tideActionSub}>Voz y chat</Text>
               </View>
             </TouchableOpacity>
 
@@ -2667,7 +2723,11 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
     );
   };
 
-  const handlePlayAssistantVoice = async (textToSpeak: string, msgId?: string) => {
+  const handlePlayAssistantVoice = async (
+    textToSpeak: string,
+    msgId?: string,
+    localAudioUri?: string
+  ) => {
     triggerHaptic();
 
     // Si ya está reproduciendo este mismo mensaje o nota de voz, detenerlo al pulsar
@@ -2683,7 +2743,7 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
     setActiveSpeakingMsgId(msgId || null);
     setAssistantParticleState('hablando');
 
-    const res = await speakWithElevenLabs(textToSpeak, {
+    const playbackCallbacks = {
       onStart: () => {
         setIsListeningToUserVoice(false);
         setIsSpeakingWithElevenLabs(true);
@@ -2700,7 +2760,22 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
         setActiveSpeakingMsgId(null);
         setAssistantParticleState('reposo');
       },
-    });
+    };
+
+    // Si el mensaje tiene archivo local grabado (nota de voz real del usuario), reproducirlo directamente sin gastar TTS
+    if (localAudioUri) {
+      const targetMsg = (chatMessages || []).find(m => m.id === msgId);
+      const localRes = await playLocalAudioUri(
+        localAudioUri,
+        targetMsg?.audioDurationSec,
+        playbackCallbacks
+      );
+      if (localRes.success) {
+        return;
+      }
+    }
+
+    const res = await speakWithElevenLabs(textToSpeak, playbackCallbacks);
 
     if (res?.durationSeconds && msgId) {
       setChatMessages(prev =>
@@ -2711,21 +2786,43 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
     }
   };
 
-  // Interacción vocal bidireccional: reacciona a la voz del usuario ('escuchando') y responde con ElevenLabs ('hablando')
-  const VOICE_CONSULTATION_PROMPTS = [
-    'Hola, ¿qué puedes hacer como mi asistente botánico?',
-    '¿Por qué se ponen amarillas o secas las puntas de las hojas y cómo lo soluciono?',
-    '¿Cómo preparo el mejor sustrato aireado universal para plantas de interior?',
-    '¿Qué plantas de interior son las más resistentes y seguras para mascotas?',
-  ];
+  const stopVoiceMeteringPolling = () => {
+    if (voiceMeteringIntervalRef.current) {
+      clearInterval(voiceMeteringIntervalRef.current);
+      voiceMeteringIntervalRef.current = null;
+    }
+  };
 
-  const handleToggleVoiceInteraction = () => {
+  useEffect(() => {
+    return () => {
+      stopVoiceMeteringPolling();
+      cancelVoiceRecording();
+    };
+  }, []);
+
+  const formatRecordingTimer = (totalSec: number) => {
+    const safeSec = Math.max(0, Math.floor(totalSec));
+    const mins = Math.floor(safeSec / 60);
+    const secs = safeSec % 60;
+    return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+  };
+
+  const handleCancelVoiceRecording = async () => {
+    triggerHaptic(false);
+    stopVoiceMeteringPolling();
+    setIsListeningToUserVoice(false);
+    setIsTranscribingVoice(false);
+    setVoiceRecordSeconds(0);
+    setLiveMicLevel(0);
+    setAssistantParticleState('reposo');
+    await cancelVoiceRecording();
+  };
+
+  // Interacción vocal real de larga duración: el usuario habla todo lo que necesite y pulsa para enviar
+  const handleToggleVoiceInteraction = async () => {
     triggerHaptic(true);
 
-    if (voiceListenTimerRef.current) {
-      clearTimeout(voiceListenTimerRef.current);
-      voiceListenTimerRef.current = null;
-    }
+    if (isTranscribingVoice) return;
 
     if (isSpeakingWithElevenLabs) {
       stopVoicePlayback();
@@ -2735,45 +2832,110 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
       return;
     }
 
+    // Si ya está grabando -> detener grabación, transcribir el audio completo y enviarlo al asistente
     if (isListeningToUserVoice) {
+      stopVoiceMeteringPolling();
       setIsListeningToUserVoice(false);
-      const nextPrompt =
-        VOICE_CONSULTATION_PROMPTS[voiceQueryCycleRef.current % VOICE_CONSULTATION_PROMPTS.length];
-      voiceQueryCycleRef.current += 1;
-      const voiceQuery = assistantUserQuery.trim() || nextPrompt;
-      handleSendChatMessage(voiceQuery, true);
+      setLiveMicLevel(0);
+      setIsTranscribingVoice(true);
+      setAssistantParticleState('pensando');
+
+      const recording = await stopVoiceRecording();
+      setVoiceRecordSeconds(0);
+
+      if (!recording.ok) {
+        setIsTranscribingVoice(false);
+        setAssistantParticleState('reposo');
+        Alert.alert(
+          'Audio no capturado',
+          recording.error || 'No se pudo capturar tu nota de voz. Inténtalo nuevamente.'
+        );
+        return;
+      }
+
+      const realDuration = Math.max(1, Math.round(recording.durationSec || 1));
+      const transcription = await transcribeVoiceRecording(recording);
+      setIsTranscribingVoice(false);
+
+      if (transcription.ok && transcription.transcript.trim().length > 0) {
+        handleSendChatMessage(
+          transcription.transcript.trim(),
+          true,
+          undefined,
+          realDuration,
+          recording.uri
+        );
+        return;
+      }
+
+      // Si la transcripción STT falló pero tenemos el audio base64, enviarlo directo al modelo multimodal
+      if (recording.base64) {
+        const audioFormat = recording.mimeType.includes('webm')
+          ? 'webm'
+          : recording.mimeType.includes('wav')
+          ? 'wav'
+          : recording.mimeType.includes('mp3')
+          ? 'mp3'
+          : 'm4a';
+        handleSendChatMessage(
+          `Nota de voz (${formatRecordingTimer(realDuration)})`,
+          true,
+          { base64: recording.base64, format: audioFormat },
+          realDuration,
+          recording.uri
+        );
+        return;
+      }
+
+      setAssistantParticleState('reposo');
+      Alert.alert(
+        'No se pudo transcribir el audio',
+        transcription.error || 'Verifica tu conexión a internet e inténtalo otra vez.'
+      );
       return;
     }
 
+    // Iniciar grabación real del micrófono (soporta audios largos sin límite de pocos segundos)
     stopVoicePlayback();
     setIsSpeakingWithElevenLabs(false);
     setActiveSpeakingMsgId(null);
+    Keyboard.dismiss();
+
+    const started = await startVoiceRecording();
+    if (!started.ok) {
+      Alert.alert(
+        'Micrófono no disponible',
+        started.error || 'Activa el permiso de micrófono para Treegoh en los Ajustes de tu iPhone.'
+      );
+      return;
+    }
+
+    setVoiceRecordSeconds(0);
+    setLiveMicLevel(0.25);
     setIsListeningToUserVoice(true);
     setAssistantParticleState('escuchando');
 
-    // Auto-envío inteligente tras 3.8s de escucha vocal para que responda como nota de voz reproducible
-    voiceListenTimerRef.current = setTimeout(() => {
-      voiceListenTimerRef.current = null;
-      setIsListeningToUserVoice(false);
-      const nextPrompt =
-        VOICE_CONSULTATION_PROMPTS[voiceQueryCycleRef.current % VOICE_CONSULTATION_PROMPTS.length];
-      voiceQueryCycleRef.current += 1;
-      const voiceQuery = assistantUserQuery.trim() || nextPrompt;
-      handleSendChatMessage(voiceQuery, true);
-    }, 3800);
+    stopVoiceMeteringPolling();
+    voiceMeteringIntervalRef.current = setInterval(async () => {
+      const snap = await pollVoiceMetering();
+      if (snap.isRecording) {
+        setVoiceRecordSeconds(snap.durationSec);
+        setLiveMicLevel(Math.max(0.18, Math.min(1, snap.level)));
+      }
+    }, 200);
   };
 
   const handleSendChatMessage = async (
     overrideText?: string,
-    fromVoiceInteraction: boolean = false
+    fromVoiceInteraction: boolean = false,
+    directAudioInput?: { base64: string; format: 'm4a' | 'mp3' | 'wav' | 'webm' },
+    realAudioDurationSec?: number,
+    localAudioUri?: string
   ) => {
     const now = Date.now();
     if (now - lastSendTimestampRef.current < 350) return;
 
-    if (voiceListenTimerRef.current) {
-      clearTimeout(voiceListenTimerRef.current);
-      voiceListenTimerRef.current = null;
-    }
+    stopVoiceMeteringPolling();
     if (typingBlurTimerRef.current) {
       clearTimeout(typingBlurTimerRef.current);
       typingBlurTimerRef.current = null;
@@ -2781,7 +2943,7 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
 
     const text = (overrideText ?? assistantUserQueryRef.current ?? assistantUserQuery).trim();
     const attachedImg = chatAttachedImage;
-    if (!text && !attachedImg) return;
+    if (!text && !attachedImg && !directAudioInput) return;
     if (isAssistantThinking) return;
 
     lastSendTimestampRef.current = now;
@@ -2801,7 +2963,7 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
 
     triggerHaptic(true);
     const userMsgId = `msg_user_${now}`;
-    const userText = text || '¿Cómo ves esta planta y el estado de sus hojas?';
+    const userText = text || 'Observa esta foto de mi planta y dime cómo la ves.';
     const newUserMsg: AssistantMessage = {
       id: userMsgId,
       sender: 'user',
@@ -2810,8 +2972,9 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
       timestamp: 'Ahora',
       isVoiceNote: fromVoiceInteraction,
       audioDurationSec: fromVoiceInteraction
-        ? Math.max(4, Math.round(userText.length / 13))
+        ? realAudioDurationSec || Math.max(2, Math.round(userText.length / 13))
         : undefined,
+      localAudioUri: fromVoiceInteraction ? localAudioUri : undefined,
     };
 
     const updatedHistory = [...(chatMessages || []), newUserMsg];
@@ -2828,74 +2991,64 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
       let replyText = '';
       let executedAction: AssistantAction | undefined;
 
-      if (attachedImg?.base64) {
-        const spaceCtx: SpaceBotanicalContext = {
-          spaceName: activeSpace?.name || 'Salón',
-          roomType: activeSpace?.roomType || 'Salón',
-          estimatedLux: activeSpace?.estimatedLux || 3200,
-          orientation: activeSpace?.orientation || 'Sur',
-          windowDistance: activeSpace?.windowDistance || 'media_distancia',
-          hasPets: Boolean(onboardingData?.safetyFilter?.hasPets),
-          petTypes: onboardingData?.safetyFilter?.petTypes || [],
-          captureHour: currentTime.getHours(),
-        };
-        const aiResult = await identifyPlantWithOpenRouter(
-          attachedImg.base64,
-          spaceCtx,
-          'image/jpeg',
-          text
-        );
-        if (aiResult?.ok && aiResult.data) {
-          replyText = aiResult.data.conversationalDiagnosis;
-        } else if (aiResult && !aiResult.ok && aiResult.fallbackData?.conversationalDiagnosis) {
-          replyText = aiResult.fallbackData.conversationalDiagnosis;
-        } else {
-          const res = await queryBotanicalAssistant(
-            text ? `${text} (He compartido una fotografía de la planta)` : 'Analiza esta planta y dime cómo ves sus hojas.',
-            updatedHistory,
-            assistantContext
-          );
-          replyText = res.text;
-          executedAction = res.action;
-        }
-      } else {
-        const res = await queryBotanicalAssistant(text, updatedHistory, assistantContext);
-        replyText = res.text;
-        executedAction = res.action;
-      }
+      // Flujo conversacional unificado: soporta texto largo, fotos con historial completo y audio directo
+      const queryOptions = {
+        ...(directAudioInput ? { audioInput: directAudioInput } : {}),
+        ...(attachedImg?.base64
+          ? { imageInput: { base64: attachedImg.base64, mimeType: 'image/jpeg' } }
+          : {}),
+      };
 
-      // Ejecución interactiva de órdenes en el santuario (Riego masivo, estados, etc.)
+      const res = await queryBotanicalAssistant(
+        directAudioInput ? '' : text,
+        updatedHistory,
+        assistantContext,
+        Object.keys(queryOptions).length > 0 ? queryOptions : undefined
+      );
+      replyText = res.text;
+      executedAction = res.action;
+
+      // Ejecución interactiva de órdenes en el santuario (Riego masivo, estados, etc.) con persistencia real
       if (executedAction?.type === 'water_all_in_space') {
         const spaceKey = executedAction.spaceName || activeSpace?.name || 'Salón';
-        const matchedKey = Object.keys(plantsBySpace).find(
-          k => k.toLowerCase() === spaceKey.toLowerCase()
-        ) || spaceKey;
+        const matchedKey =
+          Object.keys(plantsBySpace).find(
+            k => k.toLowerCase() === spaceKey.toLowerCase()
+          ) || spaceKey;
+        const nowIso = new Date().toISOString();
 
+        let nextPlantsMap: Record<string, UserPlant[]> = plantsBySpace;
         setPlantsBySpace(prev => {
           const currentList = prev[matchedKey] || [];
           const updated = currentList.map(p => ({
             ...p,
             wateringStatus: 'hidratada' as const,
             daysUntilNextWatering: 7,
-            lastWateredDate: new Date().toISOString(),
+            lastWateredDate: nowIso,
+            lastWateredAtIso: nowIso,
+            lastWateredBy: userName,
           }));
-          return { ...prev, [matchedKey]: updated };
+          nextPlantsMap = { ...prev, [matchedKey]: updated };
+          persistPlantsBySpace(nextPlantsMap);
+          return nextPlantsMap;
         });
 
         triggerHaptic(true);
 
+        // Registrar escudo anti-sobre-riego de 18h en Modo Colmena para las plantas del espacio
+        const affectedPlants = plantsBySpace[matchedKey] || [];
+        affectedPlants.forEach(p => {
+          recordColmenaCareAction({
+            plant: p,
+            actionType: 'riego',
+            performedByName: userName,
+          }).catch(() => {});
+        });
+
         if (onboardingData?.account?.uid) {
           syncSanctuaryToCloud(onboardingData.account.uid, {
             ...onboardingData,
-            plantsBySpace: {
-              ...plantsBySpace,
-              [matchedKey]: (plantsBySpace[matchedKey] || []).map(p => ({
-                ...p,
-                wateringStatus: 'hidratada' as const,
-                daysUntilNextWatering: 7,
-                lastWateredDate: new Date().toISOString(),
-              })),
-            },
+            plantsBySpace: nextPlantsMap,
           });
         }
       } else if (executedAction?.type === 'water_plant' && executedAction.plantId) {
@@ -2933,7 +3086,7 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
       const fallbackMsg: AssistantMessage = {
         id: `msg_err_${Date.now()}`,
         sender: 'assistant',
-        text: `Estoy listo para ayudarte con cualquier duda sobre tus plantas, riego, sustratos, plagas o para examinar una foto de sus hojas contigo.`,
+        text: `No se pudo completar tu consulta en este momento por un fallo temporal de conexión. Intenta enviarla nuevamente en unos segundos.`,
         timestamp: 'Ahora',
       };
       setChatMessages(prev => [...prev, fallbackMsg]);
@@ -2963,20 +3116,20 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
     const activeKbOffset =
       keyboardHeight > 0 ? keyboardHeight : Math.round(windowHeight * 0.36);
 
-    // Altura determinista sin ciclo onLayout secundario al subir el teclado
-    const dockContainerMeasuredH = hasAttachedPhoto ? 284 : 96;
+    // Altura determinista adaptada a texto multilínea largo sin ciclo onLayout secundario
+    const dockContainerMeasuredH = hasAttachedPhoto ? 284 : isMultilineQuery ? 142 : 96;
     const dockTop = isConversationEmpty
       ? isKeyboardOpen
         ? hasAttachedPhoto
           ? Math.max(safeTop + 62, windowHeight - activeKbOffset - dockContainerMeasuredH - 6)
-          : Math.max(safeTop + 135, windowHeight - activeKbOffset - 108)
+          : Math.max(safeTop + 135, windowHeight - activeKbOffset - (isMultilineQuery ? 148 : 108))
         : hasAttachedPhoto
         ? Math.max(safeTop + 105, Math.round(windowHeight * 0.25))
         : Math.round(windowHeight * 0.43)
       : isKeyboardOpen
       ? hasAttachedPhoto
         ? Math.max(safeTop + 62, windowHeight - activeKbOffset - dockContainerMeasuredH - 6)
-        : Math.max(safeTop + 165, windowHeight - activeKbOffset - 108)
+        : Math.max(safeTop + 165, windowHeight - activeKbOffset - (isMultilineQuery ? 148 : 108))
       : Math.round(windowHeight - safeBottom - 86 - dockContainerMeasuredH);
 
     const chatHeight = Math.max(150, dockTop - (safeTop + 52));
@@ -3041,8 +3194,8 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
             isSpeakingWithElevenLabs
               ? 0.95
               : isListeningToUserVoice
-              ? 0.92
-              : isAssistantThinking
+              ? Math.max(0.32, liveMicLevel)
+              : isTranscribingVoice || isAssistantThinking
               ? 0.65
               : 0
           }
@@ -3103,13 +3256,17 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
               <Text style={styles.assistantHeroGreetingTitle}>
                 {isListeningToUserVoice
                   ? `Te escucho, ${userName}...`
+                  : isTranscribingVoice
+                  ? 'Procesando tu audio...'
                   : `${timeGreetingPrefix}, ${userName}`}
               </Text>
               <Text style={styles.assistantHeroGreetingSub}>
-                {isAssistantThinking
+                {isTranscribingVoice
+                  ? 'Transcribiendo tu consulta de voz completa...'
+                  : isAssistantThinking
                   ? 'Analizando tu consulta...'
                   : isListeningToUserVoice
-                  ? 'Habla ahora · El cardumen responde a tu voz en vivo'
+                  ? `Grabando ${formatRecordingTimer(voiceRecordSeconds)} · Habla sin prisa y pulsa enviar cuando termines`
                   : isSpeakingWithElevenLabs
                   ? 'Reproduciendo voz de tu asistente...'
                   : personalizedSubtitle}
@@ -3153,8 +3310,8 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
                         ? activeSpeakingMsgId === msg.id
                         : idx === (chatMessages?.length || 0) - 1)
                     }
-                    onPlayVoice={(t, id) => {
-                      handlePlayAssistantVoice(t, id || msg.id);
+                    onPlayVoice={(t, id, localUri) => {
+                      handlePlayAssistantVoice(t, id || msg.id, localUri || msg.localAudioUri);
                     }}
                   />
                 ))}
@@ -3326,206 +3483,295 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
                 <View style={styles.attachPlusMenuTextCol}>
                   <Text style={styles.attachPlusMenuTitle}>Analizar microclima</Text>
                   <Text style={styles.attachPlusMenuSub}>
-                    Luz y VPD en {activeSpace?.name || 'Salón'}
+                    Luz, humedad y ambiente en {activeSpace?.name || 'Salón'}
                   </Text>
                 </View>
               </TouchableOpacity>
             </Animated.View>
           )}
 
-          {/* Barra integrada con símbolo "+" animado con giro sutil + Input Nativo 120Hz + Flecha/Voz */}
+          {/* Barra integrada con grabación de voz larga duración, transcripción, "+" animado e Input 120Hz */}
           <View
             style={[
               styles.assistantFloatingDockCapsule,
               {
                 width: '100%',
-                alignItems: isMultilineQuery ? 'flex-end' : 'center',
+                alignItems:
+                  !isListeningToUserVoice && !isTranscribingVoice && isMultilineQuery
+                    ? 'flex-end'
+                    : 'center',
                 borderColor: isListeningToUserVoice
                   ? '#86EFAC'
+                  : isTranscribingVoice
+                  ? 'rgba(134, 239, 172, 0.50)'
                   : isTypingMode || isAttachMenuOpen
                   ? 'rgba(255, 255, 255, 0.28)'
                   : 'rgba(255, 255, 255, 0.16)',
-                backgroundColor: isTypingMode || isAttachMenuOpen
-                  ? 'rgba(18, 20, 25, 0.94)'
-                  : 'rgba(20, 23, 29, 0.86)',
+                backgroundColor:
+                  isTypingMode || isAttachMenuOpen || isListeningToUserVoice
+                    ? 'rgba(18, 20, 25, 0.94)'
+                    : 'rgba(20, 23, 29, 0.86)',
               },
             ]}
           >
             <GlassCardSheen />
 
-            <TouchableOpacity
-              style={[
-                styles.dockPlusTriggerBtn,
-                isAttachMenuOpen && styles.dockPlusTriggerBtnActive,
-              ]}
-              onPress={handleToggleAttachMenu}
-              activeOpacity={0.8}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            >
-              <Animated.View style={{ transform: [{ rotate: plusRotation }] }}>
-                <Svg width={18} height={18} viewBox="0 0 20 20">
-                  <Line
-                    x1="10"
-                    y1="4.2"
-                    x2="10"
-                    y2="15.8"
-                    stroke={isAttachMenuOpen ? '#121417' : 'rgba(255, 255, 255, 0.92)'}
-                    strokeWidth="1.75"
-                    strokeLinecap="round"
-                  />
-                  <Line
-                    x1="4.2"
-                    y1="10"
-                    x2="15.8"
-                    y2="10"
-                    stroke={isAttachMenuOpen ? '#121417' : 'rgba(255, 255, 255, 0.92)'}
-                    strokeWidth="1.75"
-                    strokeLinecap="round"
-                  />
-                </Svg>
-              </Animated.View>
-            </TouchableOpacity>
+            {isListeningToUserVoice ? (
+              <>
+                <TouchableOpacity
+                  style={styles.dockPlusTriggerBtn}
+                  onPress={handleCancelVoiceRecording}
+                  activeOpacity={0.8}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
+                  <TreegohIcon name="cierre" size={15} color="rgba(255, 255, 255, 0.85)" glow={false} />
+                </TouchableOpacity>
 
-            <TextInput
-              ref={middleInputRef}
-              style={styles.largeBarTextInput}
-              placeholder={
-                isListeningToUserVoice
-                  ? 'Escuchando tu consulta por voz...'
-                  : chatAttachedImage
-                  ? 'Pregunta sobre tu planta...'
-                  : 'Pregunta lo que quieras...'
-              }
-              placeholderTextColor="rgba(255, 255, 255, 0.44)"
-              defaultValue=""
-              multiline={true}
-              scrollEnabled={true}
-              textAlignVertical="top"
-              returnKeyType="send"
-              blurOnSubmit={false}
-              onFocus={() => {
-                if (isAttachMenuOpen) {
-                  handleCloseAttachMenu();
-                }
-                if (typingBlurTimerRef.current) {
-                  clearTimeout(typingBlurTimerRef.current);
-                  typingBlurTimerRef.current = null;
-                }
-                setIsTypingMode(true);
-              }}
-              onBlur={() => {
-                typingBlurTimerRef.current = setTimeout(() => {
-                  setIsTypingMode(false);
-                }, 180);
-              }}
-              onKeyPress={({ nativeEvent }) => {
-                if (nativeEvent.key === 'Enter') {
-                  const currentTxt = (assistantUserQueryRef.current || '').trim();
-                  if (currentTxt.length > 0 || chatAttachedImage) {
-                    handleSendChatMessage(currentTxt, false);
-                  }
-                }
-              }}
-              onSubmitEditing={() => {
-                const currentTxt = (assistantUserQueryRef.current || '').trim();
-                if (currentTxt.length > 0 || chatAttachedImage) {
-                  handleSendChatMessage(currentTxt, false);
-                }
-              }}
-              onChangeText={txt => {
-                if (txt.includes('\n')) {
-                  const cleanQuery = txt.replace(/\n+/g, ' ').trim();
-                  assistantUserQueryRef.current = cleanQuery;
-                  if (cleanQuery.length > 0 || chatAttachedImage) {
-                    handleSendChatMessage(cleanQuery, false);
-                  } else {
-                    assistantUserQueryRef.current = '';
-                    try {
-                      middleInputRef.current?.clear();
-                    } catch (_e) {}
-                  }
-                  return;
-                }
-                assistantUserQueryRef.current = txt;
-                const nextHasText = txt.trim().length > 0;
-                if (nextHasText !== hasQueryTextRef.current) {
-                  hasQueryTextRef.current = nextHasText;
-                  setHasQueryText(nextHasText);
-                }
-                const nextMulti = txt.length > 34;
-                if (nextMulti !== isMultilineQueryRef.current) {
-                  isMultilineQueryRef.current = nextMulti;
-                  setIsMultilineQuery(nextMulti);
-                }
-              }}
-            />
+                <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 8 }}>
+                  <View
+                    style={{
+                      width: 9,
+                      height: 9,
+                      borderRadius: 4.5,
+                      backgroundColor: '#86EFAC',
+                    }}
+                  />
+                  <Text
+                    style={{
+                      fontFamily: Fonts.regular,
+                      fontSize: 14.5,
+                      color: '#FFFFFF',
+                      letterSpacing: 0.2,
+                    }}
+                    numberOfLines={1}
+                  >
+                    Grabando · {formatRecordingTimer(voiceRecordSeconds)}
+                  </Text>
+                </View>
 
-            {hasQueryText || chatAttachedImage ? (
-              <TouchableOpacity
-                style={styles.soraUpArrowSendBtn}
-                delayPressIn={0}
-                onTouchStart={() =>
-                  handleSendChatMessage(assistantUserQueryRef.current, false)
-                }
-                onPressIn={() =>
-                  handleSendChatMessage(assistantUserQueryRef.current, false)
-                }
-                onPress={() =>
-                  handleSendChatMessage(assistantUserQueryRef.current, false)
-                }
-                activeOpacity={0.85}
-                hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }}
+                <TouchableOpacity
+                  style={[styles.soraUpArrowSendBtn, { backgroundColor: '#86EFAC' }]}
+                  onPress={handleToggleVoiceInteraction}
+                  activeOpacity={0.85}
+                  hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                >
+                  <Svg width={16} height={16} viewBox="0 0 18 18">
+                    <Line
+                      x1="9"
+                      y1="14"
+                      x2="9"
+                      y2="4"
+                      stroke="#08120C"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                    />
+                    <Path
+                      d="M4.5 8.5L9 4L13.5 8.5"
+                      stroke="#08120C"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      fill="none"
+                    />
+                  </Svg>
+                </TouchableOpacity>
+              </>
+            ) : isTranscribingVoice ? (
+              <View
+                style={{
+                  flex: 1,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 10,
+                  paddingVertical: 10,
+                }}
               >
-                <Svg width={16} height={16} viewBox="0 0 18 18">
-                  <Line
-                    x1="9"
-                    y1="14"
-                    x2="9"
-                    y2="4"
-                    stroke="#121417"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                  />
-                  <Path
-                    d="M4.5 8.5L9 4L13.5 8.5"
-                    stroke="#121417"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    fill="none"
-                  />
-                </Svg>
-              </TouchableOpacity>
+                <ActivityIndicator size="small" color="#86EFAC" />
+                <Text
+                  style={{
+                    fontFamily: Fonts.light,
+                    fontSize: 14,
+                    color: '#E6E8C4',
+                  }}
+                >
+                  Transcribiendo tu nota de voz...
+                </Text>
+              </View>
             ) : (
-              <TouchableOpacity
-                style={[
-                  styles.largeBarActionBtnMic,
-                  (isSpeakingWithElevenLabs || isListeningToUserVoice) &&
-                    styles.largeBarActionBtnMicActive,
-                ]}
-                onPress={handleToggleVoiceInteraction}
-                activeOpacity={0.85}
-              >
-                <TreegohIcon
-                  name="voz_botanica"
-                  size={18}
-                  color={
-                    isSpeakingWithElevenLabs || isListeningToUserVoice ? '#181A20' : '#86EFAC'
+              <>
+                <TouchableOpacity
+                  style={[
+                    styles.dockPlusTriggerBtn,
+                    isAttachMenuOpen && styles.dockPlusTriggerBtnActive,
+                  ]}
+                  onPress={handleToggleAttachMenu}
+                  activeOpacity={0.8}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
+                  <Animated.View style={{ transform: [{ rotate: plusRotation }] }}>
+                    <Svg width={18} height={18} viewBox="0 0 20 20">
+                      <Line
+                        x1="10"
+                        y1="4.2"
+                        x2="10"
+                        y2="15.8"
+                        stroke={isAttachMenuOpen ? '#121417' : 'rgba(255, 255, 255, 0.92)'}
+                        strokeWidth="1.75"
+                        strokeLinecap="round"
+                      />
+                      <Line
+                        x1="4.2"
+                        y1="10"
+                        x2="15.8"
+                        y2="10"
+                        stroke={isAttachMenuOpen ? '#121417' : 'rgba(255, 255, 255, 0.92)'}
+                        strokeWidth="1.75"
+                        strokeLinecap="round"
+                      />
+                    </Svg>
+                  </Animated.View>
+                </TouchableOpacity>
+
+                <TextInput
+                  ref={middleInputRef}
+                  style={styles.largeBarTextInput}
+                  placeholder={
+                    chatAttachedImage
+                      ? 'Pregunta sobre tu planta...'
+                      : 'Pregunta lo que quieras...'
                   }
-                  glow={isSpeakingWithElevenLabs || isListeningToUserVoice}
+                  placeholderTextColor="rgba(255, 255, 255, 0.44)"
+                  defaultValue=""
+                  multiline={true}
+                  scrollEnabled={true}
+                  textAlignVertical="top"
+                  returnKeyType="send"
+                  blurOnSubmit={false}
+                  onFocus={() => {
+                    if (isAttachMenuOpen) {
+                      handleCloseAttachMenu();
+                    }
+                    if (typingBlurTimerRef.current) {
+                      clearTimeout(typingBlurTimerRef.current);
+                      typingBlurTimerRef.current = null;
+                    }
+                    setIsTypingMode(true);
+                  }}
+                  onBlur={() => {
+                    typingBlurTimerRef.current = setTimeout(() => {
+                      setIsTypingMode(false);
+                    }, 180);
+                  }}
+                  onKeyPress={({ nativeEvent }) => {
+                    if (nativeEvent.key === 'Enter') {
+                      const currentTxt = (assistantUserQueryRef.current || '').trim();
+                      if (currentTxt.length > 0 || chatAttachedImage) {
+                        handleSendChatMessage(currentTxt, false);
+                      }
+                    }
+                  }}
+                  onSubmitEditing={() => {
+                    const currentTxt = (assistantUserQueryRef.current || '').trim();
+                    if (currentTxt.length > 0 || chatAttachedImage) {
+                      handleSendChatMessage(currentTxt, false);
+                    }
+                  }}
+                  onChangeText={txt => {
+                    if (txt.includes('\n')) {
+                      const cleanQuery = txt.replace(/\n+/g, ' ').trim();
+                      assistantUserQueryRef.current = cleanQuery;
+                      if (cleanQuery.length > 0 || chatAttachedImage) {
+                        handleSendChatMessage(cleanQuery, false);
+                      } else {
+                        assistantUserQueryRef.current = '';
+                        try {
+                          middleInputRef.current?.clear();
+                        } catch (_e) {}
+                      }
+                      return;
+                    }
+                    assistantUserQueryRef.current = txt;
+                    const nextHasText = txt.trim().length > 0;
+                    if (nextHasText !== hasQueryTextRef.current) {
+                      hasQueryTextRef.current = nextHasText;
+                      setHasQueryText(nextHasText);
+                    }
+                    const nextMulti = txt.length > 34;
+                    if (nextMulti !== isMultilineQueryRef.current) {
+                      isMultilineQueryRef.current = nextMulti;
+                      setIsMultilineQuery(nextMulti);
+                    }
+                  }}
                 />
-              </TouchableOpacity>
+
+                {hasQueryText || chatAttachedImage ? (
+                  <TouchableOpacity
+                    style={styles.soraUpArrowSendBtn}
+                    delayPressIn={0}
+                    onTouchStart={() =>
+                      handleSendChatMessage(assistantUserQueryRef.current, false)
+                    }
+                    onPressIn={() =>
+                      handleSendChatMessage(assistantUserQueryRef.current, false)
+                    }
+                    onPress={() =>
+                      handleSendChatMessage(assistantUserQueryRef.current, false)
+                    }
+                    activeOpacity={0.85}
+                    hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }}
+                  >
+                    <Svg width={16} height={16} viewBox="0 0 18 18">
+                      <Line
+                        x1="9"
+                        y1="14"
+                        x2="9"
+                        y2="4"
+                        stroke="#121417"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                      />
+                      <Path
+                        d="M4.5 8.5L9 4L13.5 8.5"
+                        stroke="#121417"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        fill="none"
+                      />
+                    </Svg>
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity
+                    style={[
+                      styles.largeBarActionBtnMic,
+                      isSpeakingWithElevenLabs && styles.largeBarActionBtnMicActive,
+                    ]}
+                    onPress={handleToggleVoiceInteraction}
+                    activeOpacity={0.85}
+                  >
+                    <TreegohIcon
+                      name="voz_botanica"
+                      size={18}
+                      color={isSpeakingWithElevenLabs ? '#181A20' : '#86EFAC'}
+                      glow={isSpeakingWithElevenLabs}
+                    />
+                  </TouchableOpacity>
+                )}
+              </>
             )}
           </View>
 
           <Text style={[styles.assistantVoiceHintText, { marginTop: 6 }]} pointerEvents="none">
             {isListeningToUserVoice
-              ? 'Escuchando tu voz · El cardumen reacciona en tiempo real'
+              ? 'Grabación activa sin límite corto · Toca la flecha verde para enviar o × para cancelar'
+              : isTranscribingVoice
+              ? 'Convirtiendo tu audio completo a texto...'
               : isSpeakingWithElevenLabs
-              ? 'Asistente hablando con ElevenLabs · Toca el micrófono para detener'
+              ? 'Treegoh respondiendo por voz · Toca el micrófono para detener'
               : chatAttachedImage
               ? 'Escribe una pregunta sobre la foto o pulsa la flecha para diagnosticar'
-              : 'Pulsa + para desplegar cámara o elegir de galería, o habla por voz'}
+              : 'Pulsa + para cámara o galería, escribe tu duda o pulsa el micrófono para hablar'}
           </Text>
         </View>
       </View>
@@ -3545,9 +3791,9 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
       showsVerticalScrollIndicator={false}
     >
       <View style={styles.tabSectionHeaderBlock}>
-        <Text style={styles.tabSectionTitle}>Estudio Solar & Espacios</Text>
+        <Text style={styles.tabSectionTitle}>Estudio Solar y Espacios</Text>
         <Text style={styles.tabSectionSub}>
-          Calibración biométrica de luz, rumbo cardinal y habitabilidad foliar (VPD) en {onboardingData.location.city || 'Madrid'}.
+          Luz natural, orientación solar y habitabilidad de tus espacios en {onboardingData.location.city || 'Madrid'}.
         </Text>
       </View>
 
@@ -3583,7 +3829,7 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
             <View style={styles.compassMetricDivider} />
             <View style={styles.compassMetricCell}>
               <Text style={styles.compassMetricVal}>{activeSpace.habitabilityScore || 92}/100</Text>
-              <Text style={styles.compassMetricSub}>Índice VPD</Text>
+              <Text style={styles.compassMetricSub}>Habitabilidad</Text>
             </View>
             <View style={styles.compassMetricDivider} />
             <View style={styles.compassMetricCell}>
@@ -3680,7 +3926,7 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
                     <View style={styles.allSpaceRightWrap}>
                       <View style={styles.allSpaceScoreWrap}>
                         <Text style={styles.allSpaceScoreNum}>{sp.habitabilityScore || 92}</Text>
-                        <Text style={styles.allSpaceScoreSub}>VPD</Text>
+                        <Text style={styles.allSpaceScoreSub}>Score</Text>
                       </View>
                       <TouchableOpacity
                         style={styles.deleteSpaceListItemBtn}
@@ -4217,6 +4463,7 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
       theme={theme}
       currentTime={currentTime}
       weatherCondition={liveWeather?.condition || 'despejado'}
+      isPaused={activeNavTab === 1 || isTypingMode}
     >
       {/* CAPA DE OSCURECIMIENTO DINÁMICO DEL 85% AL PASAR AL ASISTENTE */}
       <Animated.View
@@ -4267,278 +4514,289 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
         bottomInset={insets.bottom}
       />
 
-      {/* MODAL BOTTOM SHEET: AÑADIR PLANTA */}
-      <AddPlantModal
-        visible={isAddPlantModalOpen}
-        activeSpace={activeSpace}
-        spaces={customSpacesList}
-        safetyFilter={onboardingData?.safetyFilter}
-        theme={theme}
-        currentTime={currentTime}
-        weatherCondition={liveWeather?.condition || 'despejado'}
-        coords={onboardingData.location}
-        onClose={() => setIsAddPlantModalOpen(false)}
-        onOpenBubbleCamera={targetSpaceName => {
-          if (targetSpaceName) {
-            cameraTargetSpaceNameRef.current = targetSpaceName;
-          }
-          setBubbleCameraMode('add_plant');
-          setIsBubbleCameraOpen(true);
-        }}
-        onPickGalleryForAi={(imgUri, b64, targetSpaceName) => {
-          if (targetSpaceName) {
-            cameraTargetSpaceNameRef.current = targetSpaceName;
-          }
-          handlePickGalleryForAi(imgUri, b64);
-        }}
-        onPlantAdded={handleAddPlant}
-        onRequestCreateSpace={() => {
-          setIsAddPlantModalOpen(false);
-          setIsAddSpaceModalOpen(true);
-        }}
-      />
+      {/* MODALES MONTADOS BAJO DEMANDA PARA ELIMINAR RECONCILIACIONES OCIOSAS A 120HZ */}
+      {isAddPlantModalOpen && (
+        <AddPlantModal
+          visible={isAddPlantModalOpen}
+          activeSpace={activeSpace}
+          spaces={customSpacesList}
+          safetyFilter={onboardingData?.safetyFilter}
+          theme={theme}
+          currentTime={currentTime}
+          weatherCondition={liveWeather?.condition || 'despejado'}
+          coords={onboardingData.location}
+          onClose={() => setIsAddPlantModalOpen(false)}
+          onOpenBubbleCamera={targetSpaceName => {
+            if (targetSpaceName) {
+              cameraTargetSpaceNameRef.current = targetSpaceName;
+            }
+            setBubbleCameraMode('add_plant');
+            setIsBubbleCameraOpen(true);
+          }}
+          onPickGalleryForAi={(imgUri, b64, targetSpaceName) => {
+            if (targetSpaceName) {
+              cameraTargetSpaceNameRef.current = targetSpaceName;
+            }
+            handlePickGalleryForAi(imgUri, b64);
+          }}
+          onPlantAdded={handleAddPlant}
+          onRequestCreateSpace={() => {
+            setIsAddPlantModalOpen(false);
+            setIsAddSpaceModalOpen(true);
+          }}
+        />
+      )}
 
-      {/* MODAL DETALLE DE PLANTA INDIVIDUAL (REGISTRO DE RIEGO, LUZ Y SEGURIDAD) */}
-      <PlantDetailModal
-        plant={selectedPlantForDetail}
-        spaceLux={activeSpace.estimatedLux}
-        onClose={() => setSelectedPlantForDetail(null)}
-        onWaterPlant={handleWaterPlant}
-        onDeletePlant={handleDeletePlant}
-        onUpdatePlant={handleUpdatePlant}
-        onRelocatePlant={plant => {
-          setSelectedPlantForDetail(null);
-          setTimeout(() => {
-            handleOpenSpacePickerForSpecies(plant, true);
-          }, 180);
-        }}
-        onReScanPlantWithCamera={() => {
-          setSelectedPlantForDetail(null);
-          setBubbleCameraMode('add_plant');
-          setIsBubbleCameraOpen(true);
-        }}
-        onOpenScientificMonograph={userPlant => {
-          setSelectedPlantForDetail(null);
-          const found =
-            BOTANICAL_DATABASE.find(
-              b =>
-                b.scientificName.toLowerCase() === userPlant.scientificName.toLowerCase() ||
-                b.commonName.toLowerCase() === userPlant.commonName.toLowerCase()
-            ) || {
-              id: userPlant.id,
-              commonName: userPlant.commonName,
-              scientificName: userPlant.scientificName,
-              family: userPlant.family,
-              imageUrl: userPlant.imageUrl,
-              minLux: 800,
-              maxLux: 4500,
-              isPetSafe: userPlant.isPetSafe,
-              wateringIntervalDays: userPlant.daysUntilNextWatering || 7,
-              wateringAdviceVPD: userPlant.lightCompatibilityNote || 'Cuidado botánico calibrado.',
-              trait: userPlant.trait || 'Especie botánica.',
-              suitableRooms: [userPlant.spaceName],
-              difficulty: 'intermedio',
-              category: 'tropical',
-            };
-          setTimeout(() => {
-            setSelectedSpeciesForMonograph(found);
-          }, 180);
-        }}
-      />
+      {Boolean(selectedPlantForDetail) && (
+        <PlantDetailModal
+          plant={selectedPlantForDetail}
+          spaceLux={activeSpace.estimatedLux}
+          onClose={() => setSelectedPlantForDetail(null)}
+          onWaterPlant={handleWaterPlant}
+          onDeletePlant={handleDeletePlant}
+          onUpdatePlant={handleUpdatePlant}
+          onRelocatePlant={plant => {
+            setSelectedPlantForDetail(null);
+            setTimeout(() => {
+              handleOpenSpacePickerForSpecies(plant, true);
+            }, 180);
+          }}
+          onReScanPlantWithCamera={() => {
+            setSelectedPlantForDetail(null);
+            setBubbleCameraMode('add_plant');
+            setIsBubbleCameraOpen(true);
+          }}
+          onOpenScientificMonograph={userPlant => {
+            setSelectedPlantForDetail(null);
+            const found =
+              BOTANICAL_DATABASE.find(
+                b =>
+                  b.scientificName.toLowerCase() === userPlant.scientificName.toLowerCase() ||
+                  b.commonName.toLowerCase() === userPlant.commonName.toLowerCase()
+              ) || {
+                id: userPlant.id,
+                commonName: userPlant.commonName,
+                scientificName: userPlant.scientificName,
+                family: userPlant.family,
+                imageUrl: userPlant.imageUrl,
+                minLux: 800,
+                maxLux: 4500,
+                isPetSafe: userPlant.isPetSafe,
+                wateringIntervalDays: userPlant.daysUntilNextWatering || 7,
+                wateringAdviceVPD: userPlant.lightCompatibilityNote || 'Cuidado botánico calibrado.',
+                trait: userPlant.trait || 'Especie botánica.',
+                suitableRooms: [userPlant.spaceName],
+                difficulty: 'intermedio',
+                category: 'tropical',
+              };
+            setTimeout(() => {
+              setSelectedSpeciesForMonograph(found);
+            }, 180);
+          }}
+        />
+      )}
 
-      {/* MODAL SELECTOR INTELIGENTE DE ESPACIO DE DESTINO CON AFINIDAD LUMÍNICA */}
-      <SpaceDestinationPickerModal
-        visible={isSpacePickerOpen}
-        plant={plantForSpacePlacement}
-        spaces={customSpacesList}
-        currentSpaceName={activeSpace?.name}
-        actionTitle={pickerActionTitle}
-        theme={theme}
-        currentTime={currentTime}
-        weatherCondition={liveWeather?.condition || 'despejado'}
-        coords={onboardingData.location}
-        onClose={() => {
-          setIsSpacePickerOpen(false);
-          setPlantForSpacePlacement(null);
-          setRelocatingPlantId(null);
-        }}
-        onSelectSpace={handleConfirmPlaceInSpace}
-        onRequestCreateSpace={() => {
-          setIsSpacePickerOpen(false);
-          setIsAddSpaceModalOpen(true);
-        }}
-      />
+      {isSpacePickerOpen && (
+        <SpaceDestinationPickerModal
+          visible={isSpacePickerOpen}
+          plant={plantForSpacePlacement}
+          spaces={customSpacesList}
+          currentSpaceName={activeSpace?.name}
+          actionTitle={pickerActionTitle}
+          theme={theme}
+          currentTime={currentTime}
+          weatherCondition={liveWeather?.condition || 'despejado'}
+          coords={onboardingData.location}
+          onClose={() => {
+            setIsSpacePickerOpen(false);
+            setPlantForSpacePlacement(null);
+            setRelocatingPlantId(null);
+          }}
+          onSelectSpace={handleConfirmPlaceInSpace}
+          onRequestCreateSpace={() => {
+            setIsSpacePickerOpen(false);
+            setIsAddSpaceModalOpen(true);
+          }}
+        />
+      )}
 
-      {/* MODAL DETALLE DE MONOGRAFÍA CIENTÍFICA BOTÁNICA DE LA ENCICLOPEDIA */}
-      <SpeciesEncyclopediaDetailModal
-        visible={Boolean(selectedSpeciesForMonograph)}
-        species={selectedSpeciesForMonograph}
-        activeSpaceName={activeSpace?.name || 'Salón'}
-        activeSpaceLux={activeSpace?.estimatedLux || 3200}
-        onClose={() => setSelectedSpeciesForMonograph(null)}
-        onAddSpeciesToSpace={(sp, resolvedHeroUrl) => {
-          setSelectedSpeciesForMonograph(null);
-          setTimeout(() => {
-            handleOpenSpacePickerForSpecies(
-              {
-                ...sp,
-                imageUrl: resolvedHeroUrl || sp?.imageUrl || '',
-              },
-              false
-            );
-          }, 180);
-        }}
-      />
+      {Boolean(selectedSpeciesForMonograph) && (
+        <SpeciesEncyclopediaDetailModal
+          visible={Boolean(selectedSpeciesForMonograph)}
+          species={selectedSpeciesForMonograph}
+          activeSpaceName={activeSpace?.name || 'Salón'}
+          activeSpaceLux={activeSpace?.estimatedLux || 3200}
+          onClose={() => setSelectedSpeciesForMonograph(null)}
+          onAddSpeciesToSpace={(sp, resolvedHeroUrl) => {
+            setSelectedSpeciesForMonograph(null);
+            setTimeout(() => {
+              handleOpenSpacePickerForSpecies(
+                {
+                  ...sp,
+                  imageUrl: resolvedHeroUrl || sp?.imageUrl || '',
+                },
+                false
+              );
+            }, 180);
+          }}
+        />
+      )}
 
-      {/* MODAL PARA CREAR UN NUEVO ESPACIO EN EL HOGAR */}
-      {/* ESTUDIO COMPLETO DE CREACIÓN Y CALIBRACIÓN DE ESPACIOS (SLIDE-IN 2026) */}
-      <CreateSpaceStudioModal
-        visible={isAddSpaceModalOpen}
-        onClose={() => setIsAddSpaceModalOpen(false)}
-        onSaveSpace={handleSaveNewSpaceFromStudio}
-        userLocation={onboardingData?.location}
-        userCity={onboardingData?.location?.city || 'Madrid'}
-        existingSpaces={customSpacesList}
-      />
+      {isAddSpaceModalOpen && (
+        <CreateSpaceStudioModal
+          visible={isAddSpaceModalOpen}
+          onClose={() => setIsAddSpaceModalOpen(false)}
+          onSaveSpace={handleSaveNewSpaceFromStudio}
+          userLocation={onboardingData?.location}
+          userCity={onboardingData?.location?.city || 'Madrid'}
+          existingSpaces={customSpacesList}
+        />
+      )}
 
-      {/* VISOR ÓPTICO EN BURBUJA ESTILO BITEPAL CONECTADO A OPENROUTER IA + ESCÁNER SEMILLA ÓPTICA */}
-      <BotanicalCameraBubbleModal
-        visible={isBubbleCameraOpen}
-        isAnalyzing={isAiAnalyzing}
-        liveHeadingDegrees={activeSpace.headingDegrees || 180}
-        liveCompassLabel={activeSpace.orientation || 'Sur'}
-        estimatedLux={activeSpace.estimatedLux || 3200}
-        isSeedScannerHintActive={isSeedScannerHintActive}
-        onClose={() => {
-          setIsBubbleCameraOpen(false);
-          setIsSeedScannerHintActive(false);
-        }}
-        onDetectOpticalSeed={seed => {
-          setIsBubbleCameraOpen(false);
-          setIsSeedScannerHintActive(false);
-          setRecentlyScannedSeed(seed);
-          setTimeout(() => {
-            setIsOpticalSeedModalOpen(true);
-          }, 180);
-        }}
-        onCaptureFrame={handleCaptureFromBubble}
-        onPickGalleryInsideModal={async () => {
-          // Si el usuario presiona la galería dentro del visor
-          const ImagePicker = await import('expo-image-picker');
-          const res = await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ['images'],
-            allowsEditing: Platform.OS === 'android',
-            aspect: [4, 3],
-            quality: 0.65,
-            base64: true,
-          });
-
-          if (!res.canceled && res.assets && res.assets[0]?.uri && res.assets[0]?.base64) {
-            await handleCaptureFromBubble({
-              uri: res.assets[0].uri,
-              base64: res.assets[0].base64,
-              mimeType: 'image/jpeg',
+      {isBubbleCameraOpen && (
+        <BotanicalCameraBubbleModal
+          visible={isBubbleCameraOpen}
+          isAnalyzing={isAiAnalyzing}
+          liveHeadingDegrees={activeSpace.headingDegrees || 180}
+          liveCompassLabel={activeSpace.orientation || 'Sur'}
+          estimatedLux={activeSpace.estimatedLux || 3200}
+          isSeedScannerHintActive={isSeedScannerHintActive}
+          onClose={() => {
+            setIsBubbleCameraOpen(false);
+            setIsSeedScannerHintActive(false);
+          }}
+          onDetectOpticalSeed={seed => {
+            setIsBubbleCameraOpen(false);
+            setIsSeedScannerHintActive(false);
+            setRecentlyScannedSeed(seed);
+            setTimeout(() => {
+              setIsOpticalSeedModalOpen(true);
+            }, 180);
+          }}
+          onCaptureFrame={handleCaptureFromBubble}
+          onPickGalleryInsideModal={async () => {
+            const ImagePicker = await import('expo-image-picker');
+            const res = await ImagePicker.launchImageLibraryAsync({
+              mediaTypes: ['images'],
+              allowsEditing: Platform.OS === 'android',
+              aspect: [4, 3],
+              quality: 0.65,
+              base64: true,
             });
+
+            if (!res.canceled && res.assets && res.assets[0]?.uri && res.assets[0]?.base64) {
+              await handleCaptureFromBubble({
+                uri: res.assets[0].uri,
+                base64: res.assets[0].base64,
+                mimeType: 'image/jpeg',
+              });
+            }
+          }}
+        />
+      )}
+
+      {isProfileModalOpen && (
+        <UserProfileModal
+          visible={isProfileModalOpen}
+          onboardingData={onboardingData}
+          onClose={() => setIsProfileModalOpen(false)}
+          onResetOnboarding={onResetForTest}
+          previewPhase={circadianPreviewPhase}
+          onSelectPreviewPhase={setCircadianPreviewPhase}
+          theme={theme}
+          currentTime={currentTime}
+          weatherCondition={liveWeather?.condition || 'despejado'}
+          coords={onboardingData.location}
+          spacesCount={customSpacesList.length}
+          totalPlantsCount={Object.values(plantsBySpace).reduce(
+            (acc, list) => acc + (list?.length || 0),
+            0
+          )}
+          onUpdateProfileName={newName => {
+            if (onboardingData.account) {
+              onboardingData.account.displayName = newName;
+            }
+          }}
+          onUpdateProfilePhoto={newPhotoUri => {
+            setUserPhotoUrl(newPhotoUri || null);
+            if (onboardingData.account) {
+              onboardingData.account.photoURL = newPhotoUri || null;
+            }
+          }}
+        />
+      )}
+
+      {isSoundscapeModalOpen && (
+        <SoundscapePracticeModal
+          visible={isSoundscapeModalOpen}
+          onClose={() => setIsSoundscapeModalOpen(false)}
+        />
+      )}
+
+      {isAssistantModalOpen && (
+        <BotanicalAssistantModal
+          visible={isAssistantModalOpen}
+          onClose={() => setIsAssistantModalOpen(false)}
+          context={assistantContext}
+        />
+      )}
+
+      {isRitualsModalOpen && (
+        <BotanicalRitualsModal
+          visible={isRitualsModalOpen}
+          onClose={() => setIsRitualsModalOpen(false)}
+          plantsBySpace={plantsBySpace}
+          onUpdatePlantsBySpace={updated => {
+            setPlantsBySpace(updated);
+            persistPlantsBySpace(updated);
+          }}
+          sanctuaryName={activeSpace?.name || 'Mi Santuario'}
+          userName={userName}
+          weather={
+            liveWeather
+              ? { temperature: liveWeather.temperature, condition: liveWeather.condition }
+              : undefined
           }
-        }}
-      />
+          onOpenOpticalSeedModal={() => setIsOpticalSeedModalOpen(true)}
+          onOpenWidgetsModal={() => setIsWidgetsGalleryOpen(true)}
+        />
+      )}
 
-      {/* MODAL DE PERFIL Y AJUSTES DEL SANTUARIO (SECCIÓN A PANTALLA COMPLETA 2026) */}
-      <UserProfileModal
-        visible={isProfileModalOpen}
-        onboardingData={onboardingData}
-        onClose={() => setIsProfileModalOpen(false)}
-        onResetOnboarding={onResetForTest}
-        previewPhase={circadianPreviewPhase}
-        onSelectPreviewPhase={setCircadianPreviewPhase}
-        theme={theme}
-        currentTime={currentTime}
-        weatherCondition={liveWeather?.condition || 'despejado'}
-        coords={onboardingData.location}
-        spacesCount={customSpacesList.length}
-        totalPlantsCount={Object.values(plantsBySpace).reduce(
-          (acc, list) => acc + (list?.length || 0),
-          0
-        )}
-        onUpdateProfileName={newName => {
-          if (onboardingData.account) {
-            onboardingData.account.displayName = newName;
+      {isOpticalSeedModalOpen && (
+        <SanctuaryOpticalSeedModal
+          visible={isOpticalSeedModalOpen}
+          onClose={() => setIsOpticalSeedModalOpen(false)}
+          userName={userName}
+          sanctuaryName={activeSpace?.name || 'Mi Santuario'}
+          spacesCount={customSpacesList.length}
+          plantsBySpace={plantsBySpace}
+          onUpdatePlantsBySpace={updated => {
+            setPlantsBySpace(updated);
+            persistPlantsBySpace(updated);
+          }}
+          onOpenCameraScanner={() => {
+            setIsSeedScannerHintActive(true);
+            setIsBubbleCameraOpen(true);
+          }}
+          recentlyScannedSeed={recentlyScannedSeed}
+          onClearScannedSeed={() => setRecentlyScannedSeed(null)}
+        />
+      )}
+
+      {isWidgetsGalleryOpen && (
+        <IOSWidgetsGalleryModal
+          visible={isWidgetsGalleryOpen}
+          onClose={() => setIsWidgetsGalleryOpen(false)}
+          plantsBySpace={plantsBySpace}
+          sanctuaryName={activeSpace?.name || 'Mi Santuario'}
+          activeSpaceLux={activeSpace?.estimatedLux || 3200}
+          weather={
+            liveWeather
+              ? { temperature: liveWeather.temperature, condition: liveWeather.condition }
+              : undefined
           }
-        }}
-        onUpdateProfilePhoto={newPhotoUri => {
-          setUserPhotoUrl(newPhotoUri || null);
-          if (onboardingData.account) {
-            onboardingData.account.photoURL = newPhotoUri || null;
-          }
-        }}
-      />
-
-      {/* MODAL DE BIOACÚSTICA Y RESPIRACIÓN VEGETAL (ESTILO TIDE BOX BREATHING) */}
-      <SoundscapePracticeModal
-        visible={isSoundscapeModalOpen}
-        onClose={() => setIsSoundscapeModalOpen(false)}
-      />
-
-      {/* MODAL DEL ASISTENTE BOTÁNICO CON INTELIGENCIA CONVERSACIONAL */}
-      <BotanicalAssistantModal
-        visible={isAssistantModalOpen}
-        onClose={() => setIsAssistantModalOpen(false)}
-        context={assistantContext}
-      />
-
-      {/* MODAL DE RITUALES BOTÁNICOS, ALARMAS Y RACHA DUOLINGO */}
-      <BotanicalRitualsModal
-        visible={isRitualsModalOpen}
-        onClose={() => setIsRitualsModalOpen(false)}
-        plantsBySpace={plantsBySpace}
-        onUpdatePlantsBySpace={updated => {
-          setPlantsBySpace(updated);
-          persistPlantsBySpace(updated);
-        }}
-        sanctuaryName={activeSpace?.name || 'Mi Santuario'}
-        userName={userName}
-        weather={
-          liveWeather
-            ? { temperature: liveWeather.temperature, condition: liveWeather.condition }
-            : undefined
-        }
-        onOpenOpticalSeedModal={() => setIsOpticalSeedModalOpen(true)}
-        onOpenWidgetsModal={() => setIsWidgetsGalleryOpen(true)}
-      />
-
-      {/* MODAL DE SEMILLA ÓPTICA Y CO-CUIDADO EN MODO COLMENA */}
-      <SanctuaryOpticalSeedModal
-        visible={isOpticalSeedModalOpen}
-        onClose={() => setIsOpticalSeedModalOpen(false)}
-        userName={userName}
-        sanctuaryName={activeSpace?.name || 'Mi Santuario'}
-        spacesCount={customSpacesList.length}
-        plantsBySpace={plantsBySpace}
-        onUpdatePlantsBySpace={updated => {
-          setPlantsBySpace(updated);
-          persistPlantsBySpace(updated);
-        }}
-        onOpenCameraScanner={() => {
-          setIsSeedScannerHintActive(true);
-          setIsBubbleCameraOpen(true);
-        }}
-        recentlyScannedSeed={recentlyScannedSeed}
-        onClearScannedSeed={() => setRecentlyScannedSeed(null)}
-      />
-
-      {/* GALERÍA Y CONFIGURADOR DE WIDGETS DE IOS (ESTILO DUOLINGO Y SPOTIFY) */}
-      <IOSWidgetsGalleryModal
-        visible={isWidgetsGalleryOpen}
-        onClose={() => setIsWidgetsGalleryOpen(false)}
-        plantsBySpace={plantsBySpace}
-        sanctuaryName={activeSpace?.name || 'Mi Santuario'}
-        activeSpaceLux={activeSpace?.estimatedLux || 3200}
-        weather={
-          liveWeather
-            ? { temperature: liveWeather.temperature, condition: liveWeather.condition }
-            : undefined
-        }
-      />
+        />
+      )}
     </CircadianBackground>
   );
 };
@@ -4704,8 +4962,8 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   tideQuoteSection: {
-    marginTop: 22,
-    marginBottom: 8,
+    marginTop: 14,
+    marginBottom: 4,
     paddingHorizontal: 4,
   },
   tideAtmosphericHeroTitle: {
@@ -4747,7 +5005,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   tideAtmosphericBreathingZone: {
-    height: 28,
+    height: 12,
   },
   // ==========================================
   // ESTILOS CENTRO DE ALERTAS Y CUIDADOS CRÍTICOS

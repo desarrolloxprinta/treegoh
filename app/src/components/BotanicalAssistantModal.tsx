@@ -9,7 +9,7 @@ import {
   TextInput,
   Animated,
   Platform,
-  NativeModules,
+  Alert,
   useWindowDimensions,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
@@ -22,11 +22,18 @@ import { GlassCardSheen } from './BlobAnimatedCard';
 import {
   queryBotanicalAssistant,
   AssistantSanctuaryContext,
+  AssistantMessage,
 } from '../services/botanicalAssistantService';
 import {
   speakWithElevenLabs,
   stopVoicePlayback,
 } from '../services/elevenLabsVoiceService';
+import {
+  startVoiceRecording,
+  stopVoiceRecording,
+  cancelVoiceRecording,
+  transcribeVoiceRecording,
+} from '../services/voiceCaptureService';
 
 interface BotanicalAssistantModalProps {
   visible: boolean;
@@ -36,10 +43,10 @@ interface BotanicalAssistantModalProps {
 
 const VOICE_TOPICS = [
   '¿Por qué amarillean las hojas?',
-  '¿Cuándo debo regar hoy?',
-  '¿Es seguro para mis mascotas?',
+  '¿Qué plantas necesitan riego hoy?',
+  '¿Cuáles son seguras para mascotas?',
   '¿Tiene suficiente luz este rincón?',
-  '¿Cómo calculo el riego con VPD?',
+  '¿Cuándo conviene trasplantar?',
 ];
 
 export const BotanicalAssistantModal: React.FC<BotanicalAssistantModalProps> = ({
@@ -60,11 +67,11 @@ export const BotanicalAssistantModal: React.FC<BotanicalAssistantModalProps> = (
   const [isKeyboardMode, setIsKeyboardMode] = useState<boolean>(false);
   const [textInputQuery, setTextInputQuery] = useState<string>('');
   const [currentSpokenWisdom, setCurrentSpokenWisdom] = useState<string>(
-    `Hola ${context.userName}. Siento el ritmo de tu santuario en «${context.activeSpaceName}» con ~${context.activeSpaceLux.toLocaleString()} Lux y tus ${context.plantsCount} ${context.plantsCount === 1 ? 'planta' : 'plantas'}. Pulsa mi orbe de voz o elige un tema para consultarme.`
+    `Hola ${context.userName}. Cuéntame qué necesitas consultar sobre tus plantas o cualquier rincón de tu casa; pulsa el orbe de voz para hablar todo el tiempo que necesites.`
   );
   const [suggestedFollowUps, setSuggestedFollowUps] = useState<string[]>([
-    '¿Cómo calculo el riego con VPD?',
-    '¿Qué planta tolera este rincón?',
+    '¿Qué plantas necesitan agua hoy?',
+    '¿Qué especie encaja mejor aquí?',
   ]);
 
   // Animaciones 3D para el avatar
@@ -208,13 +215,28 @@ export const BotanicalAssistantModal: React.FC<BotanicalAssistantModalProps> = (
     });
   };
 
-  const handleVoiceQuery = async (queryText: string) => {
+  const modalHistoryRef = useRef<AssistantMessage[]>([]);
+
+  const handleVoiceQuery = async (
+    queryText: string,
+    directAudioInput?: { base64: string; format: 'm4a' | 'mp3' | 'wav' | 'webm' }
+  ) => {
     triggerHaptic(true);
     setIsListeningVoice(false);
     setCharacterMood('curious');
 
     try {
-      const result = await queryBotanicalAssistant(queryText, [], context);
+      const result = await queryBotanicalAssistant(
+        directAudioInput ? '' : queryText,
+        modalHistoryRef.current,
+        context,
+        directAudioInput ? { audioInput: directAudioInput } : undefined
+      );
+      modalHistoryRef.current = [
+        ...modalHistoryRef.current.slice(-16),
+        { id: `u_${Date.now()}`, sender: 'user', text: queryText, timestamp: 'Ahora' },
+        { id: `a_${Date.now()}`, sender: 'assistant', text: result.text, timestamp: 'Ahora' },
+      ];
       setCurrentSpokenWisdom(result.text);
       setCharacterMood(result.mood);
       if (result.suggestedFollowUps && result.suggestedFollowUps.length > 0) {
@@ -222,26 +244,73 @@ export const BotanicalAssistantModal: React.FC<BotanicalAssistantModalProps> = (
       }
       speakVoiceOutput(result.text);
     } catch (_e) {
-      const fallback = `En tu rincón «${context.activeSpaceName}» con ~${context.activeSpaceLux.toLocaleString()} Lux, mantén la consistencia hídrica con el sustrato y vigila la ventilación ambiental.`;
+      const fallback =
+        'No he podido conectar con el servidor de inteligencia botánica en este momento. Comprueba tu conexión e inténtalo nuevamente.';
       setCurrentSpokenWisdom(fallback);
-      setCharacterMood('happy');
-      speakVoiceOutput(fallback);
+      setCharacterMood('neutral');
     }
   };
 
-  const handleToggleMic = () => {
+  const handleToggleMic = async () => {
     triggerHaptic(true);
+
+    if (isSpeakingVoice) {
+      stopVoicePlayback();
+      setIsSpeakingVoice(false);
+      setCharacterMood('neutral');
+      return;
+    }
+
     if (isListeningVoice) {
       setIsListeningVoice(false);
+      setCharacterMood('curious');
+      setCurrentSpokenWisdom('Transcribiendo tu nota de voz...');
+
+      const rec = await stopVoiceRecording();
+      if (!rec.ok) {
+        setCharacterMood('neutral');
+        Alert.alert(
+          'Audio no capturado',
+          rec.error || 'No se pudo leer la grabación. Inténtalo de nuevo.'
+        );
+        return;
+      }
+
+      const stt = await transcribeVoiceRecording(rec);
+      if (stt.ok && stt.transcript.trim()) {
+        handleVoiceQuery(stt.transcript.trim());
+        return;
+      }
+
+      if (rec.base64) {
+        handleVoiceQuery('Nota de voz', {
+          base64: rec.base64,
+          format: rec.mimeType.includes('webm') ? 'webm' : 'm4a',
+        });
+        return;
+      }
+
       setCharacterMood('neutral');
-    } else {
-      setIsListeningVoice(true);
-      setCharacterMood('listening');
-      // Simular captura de consulta hablada y respuesta tras escucha
-      setTimeout(() => {
-        handleVoiceQuery('¿Qué cuidados prioritarios recomiendas para este espacio?');
-      }, 2400);
+      Alert.alert(
+        'No se pudo transcribir el audio',
+        stt.error || 'Revisa tu conexión a internet e inténtalo de nuevo.'
+      );
+      return;
     }
+
+    stopVoicePlayback();
+    setIsSpeakingVoice(false);
+    const started = await startVoiceRecording();
+    if (!started.ok) {
+      Alert.alert(
+        'Micrófono no disponible',
+        started.error || 'Activa el acceso al micrófono para Treegoh en Ajustes.'
+      );
+      return;
+    }
+    setIsListeningVoice(true);
+    setCharacterMood('listening');
+    setCurrentSpokenWisdom('Te escucho. Habla todo lo que necesites y vuelve a tocar el orbe para enviar.');
   };
 
   const handleSendText = () => {
