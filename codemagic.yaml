@@ -108,7 +108,9 @@ workflows:
       - name: Fetch / create signing files from Apple Developer Portal
         script: |
           echo "📥 Verificando y registrando Bundle ID de WidgetKit (com.treegoh.app.TreegohWidget)..."
-          python3 app/scripts/ensure-widget-bundle-id.py || true
+          ASC_BIN=$(which app-store-connect || true)
+          ASC_PY=$([ -n "$ASC_BIN" ] && head -n 1 "$ASC_BIN" | sed 's/^#!//' || echo "python3")
+          "$ASC_PY" app/scripts/ensure-widget-bundle-id.py || true
           echo "📥 Obteniendo certificados y provisioning profiles para $BUNDLE_ID y WidgetKit..."
           app-store-connect fetch-signing-files "$BUNDLE_ID" \
             --type IOS_APP_STORE \
