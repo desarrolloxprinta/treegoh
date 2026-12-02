@@ -15,7 +15,7 @@
  * - Feedback háptico en cada acción clínica.
  */
 
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
@@ -27,13 +27,8 @@ import {
   Platform,
   TextInput,
   Alert,
-  Animated,
-  PanResponder,
-  Dimensions,
-  Easing,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { Fonts } from '../constants/theme';
@@ -83,6 +78,7 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
   onRemindersChanged,
 }) => {
   const insets = useSafeAreaInsets();
+  const safeTop = Math.max(insets.top, Platform.OS === 'ios' ? 48 : 16);
   const safeBottom = Math.max(insets.bottom, Platform.OS === 'ios' ? 28 : 16);
   const isVisible = Boolean(plant);
 
@@ -110,7 +106,9 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
   // Inicializar borrador de apodo y cargar recordatorios vinculados a esta planta
   useEffect(() => {
     if (plant) {
+      setActiveTab('historia');
       setNicknameDraft(plant.nickname || '');
+      setIsNicknameEditing(false);
       setPendingSuggestion(null);
       setIsAddingNote(false);
       setNoteDaysAgo(0);
@@ -131,113 +129,11 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
     } catch (_e) {}
   };
 
-  // Control de arrastre y salida táctil (PanResponder + Animated)
-  const translateY = useRef(new Animated.Value(0)).current;
-  const isClosingRef = useRef(false);
-  const scrollOffsetY = useRef(0);
-
-  // Reiniciar estado de arrastre y posición al abrir/cambiar planta
-  useEffect(() => {
-    if (plant) {
-      translateY.setValue(0);
-      isClosingRef.current = false;
-      scrollOffsetY.current = 0;
-    }
-  }, [plant?.id]);
-
-  const resetPosition = () => {
-    Animated.spring(translateY, {
-      toValue: 0,
-      bounciness: 4,
-      speed: 16,
-      useNativeDriver: true,
-    }).start();
-  };
-
+  // Salida explícita (solo mediante botón Volver o botón hardware atrás — nunca al deslizar)
   const handleDismiss = () => {
-    if (isClosingRef.current) return;
-    isClosingRef.current = true;
     triggerHaptic();
-    Animated.timing(translateY, {
-      toValue: Dimensions.get('window').height,
-      duration: 220,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start(() => {
-      onClose();
-      setTimeout(() => {
-        translateY.setValue(0);
-        isClosingRef.current = false;
-      }, 150);
-    });
+    onClose();
   };
-
-  // PanResponder táctil para la barra de agarre superior
-  const dragPanResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_evt, gestureState) => {
-        return Math.abs(gestureState.dy) > 3;
-      },
-      onPanResponderMove: (_evt, gestureState) => {
-        if (gestureState.dy > 0) {
-          translateY.setValue(gestureState.dy);
-        } else {
-          translateY.setValue(gestureState.dy * 0.12);
-        }
-      },
-      onPanResponderRelease: (_evt, gestureState) => {
-        if (Math.abs(gestureState.dy) < 5 && Math.abs(gestureState.dx) < 5) {
-          handleDismiss();
-          return;
-        }
-        if (gestureState.dy > 70 || (gestureState.dy > 20 && gestureState.vy > 0.45)) {
-          handleDismiss();
-        } else {
-          resetPosition();
-        }
-      },
-      onPanResponderTerminate: () => {
-        resetPosition();
-      },
-    })
-  ).current;
-
-  // PanResponder para deslizar desde la foto principal hacia abajo
-  const photoPanResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => false,
-      onMoveShouldSetPanResponder: (_evt, gestureState) => {
-        return (
-          scrollOffsetY.current <= 5 &&
-          gestureState.dy > 12 &&
-          Math.abs(gestureState.dy) > Math.abs(gestureState.dx) * 1.5
-        );
-      },
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderMove: (_evt, gestureState) => {
-        if (gestureState.dy > 0) {
-          translateY.setValue(gestureState.dy);
-        }
-      },
-      onPanResponderRelease: (_evt, gestureState) => {
-        if (gestureState.dy > 80 || (gestureState.dy > 25 && gestureState.vy > 0.5)) {
-          handleDismiss();
-        } else {
-          resetPosition();
-        }
-      },
-      onPanResponderTerminate: () => {
-        resetPosition();
-      },
-    })
-  ).current;
-
-  const backdropOpacity = translateY.interpolate({
-    inputRange: [0, 350],
-    outputRange: [1, 0.15],
-    extrapolate: 'clamp',
-  });
 
   // Especies filtradas para el modal de corrección de especie (cálculo diferido solo al abrir)
   const matchingSpecies = useMemo(() => {
@@ -700,173 +596,183 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
     <Modal
       visible={isVisible}
       animationType="slide"
-      transparent={true}
+      presentationStyle="fullScreen"
+      transparent={false}
+      statusBarTranslucent={false}
       onRequestClose={handleDismiss}
     >
-      <View style={styles.modalOverlay}>
-        <Animated.View
-          style={[
-            StyleSheet.absoluteFill,
-            { backgroundColor: 'rgba(8, 14, 10, 0.85)', opacity: backdropOpacity },
-          ]}
-        />
-        <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={handleDismiss} />
-
-        <Animated.View
-          style={[
-            styles.sheetContainer,
-            { paddingBottom: safeBottom + 16 },
-            { transform: [{ translateY }] },
-          ]}
-        >
-          {/* Indicador de agarre zen e interactivo para arrastrar hacia abajo */}
-          <View
-            style={styles.dragHandleWrap}
-            {...dragPanResponder.panHandlers}
+      <View style={styles.screenContainer}>
+        {/* BARRA DE NAVEGACIÓN SUPERIOR FIJA (sin gesto de cierre accidental al deslizar) */}
+        <View style={[styles.topNavBar, { paddingTop: safeTop + 6 }]}>
+          <TouchableOpacity
+            style={styles.navBackBtn}
+            onPress={handleDismiss}
+            activeOpacity={0.75}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityLabel="Volver al santuario"
           >
-            <View style={styles.dragHandleBar} />
-            <View style={styles.dragHintRow}>
-              <TreegohIcon name="flecha_abajo" size={11} color="rgba(255, 255, 255, 0.45)" glow={false} />
-              <Text style={styles.dragHintText}>Desliza hacia abajo para salir</Text>
-            </View>
+            <TreegohIcon name="flecha_volver" size={16} color="#FFFFFF" glow={false} />
+            <Text style={styles.navBackText}>Volver</Text>
+          </TouchableOpacity>
+
+          <Text style={styles.navCenterTitle} numberOfLines={1} ellipsizeMode="tail">
+            Ficha botánica
+          </Text>
+
+          <View style={styles.navRightSpacer} />
+        </View>
+
+        <ScrollView
+          style={styles.sheetScroll}
+          contentContainerStyle={[
+            styles.sheetScrollContent,
+            { paddingBottom: safeBottom + 44 },
+          ]}
+          showsVerticalScrollIndicator={false}
+          bounces={true}
+          keyboardShouldPersistTaps="handled"
+        >
+          {/* HERO FOTOGRÁFICO LIMPIO (sin textos agolpados encima) */}
+          <View style={styles.photoContainer}>
+            <BotanicalImage
+              uri={plant.imageUrl}
+              style={styles.plantHeroImage}
+              commonName={plant.commonName}
+            />
+            <GlassCardSheen />
+
+            <TouchableOpacity
+              style={styles.changePhotoFloatingBtn}
+              onPress={() => {
+                triggerHaptic();
+                setIsPhotoMenuOpen(true);
+              }}
+              activeOpacity={0.85}
+            >
+              <TreegohIcon name="camara_diagnostica" size={13} color="#0B130E" glow={false} />
+              <Text style={styles.changePhotoFloatingText}>Cambiar foto</Text>
+            </TouchableOpacity>
           </View>
 
-          {/* BARRA SUPERIOR DE ACCIONES */}
-          <View style={styles.sheetTopRow}>
-            <View style={styles.sheetSpaceTag}>
-              <TreegohIcon name="espacios_microclimas" size={14} color="#E6E8C4" glow={false} />
-              <Text style={styles.sheetSpaceTagText}>{plant.spaceName}</Text>
-            </View>
+          {/* BLOQUE DE IDENTIDAD CON AIRE + PILLS COMPACTAS QUE NUNCA SE SALEN DE PANTALLA */}
+          <View style={styles.identityBlock}>
+            <Text style={styles.heroCommonName}>{plant.commonName}</Text>
+            <Text style={styles.heroScientificName}>
+              {plant.scientificName}
+              {plant.family ? ` · ${plant.family}` : ''}
+            </Text>
 
-            <View style={styles.topRightActionsRow}>
-              {/* Botón corregir especie rápido */}
+            {isNicknameEditing ? (
+              <View style={styles.nicknameEditRow}>
+                <TextInput
+                  style={styles.nicknameInput}
+                  value={nicknameDraft}
+                  onChangeText={setNicknameDraft}
+                  placeholder="Apodo cariñoso..."
+                  placeholderTextColor="rgba(255, 255, 255, 0.4)"
+                  autoFocus
+                  returnKeyType="done"
+                  onSubmitEditing={handleSaveNickname}
+                />
+                <TouchableOpacity style={styles.nicknameSaveBtn} onPress={handleSaveNickname}>
+                  <Text style={styles.nicknameSaveText}>Guardar</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
               <TouchableOpacity
-                style={styles.correctSpeciesQuickBtn}
+                style={styles.nicknameDisplayRow}
+                onPress={() => setIsNicknameEditing(true)}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.heroNickname}>
+                  {plant.nickname ? `«${plant.nickname}»` : 'Añadir apodo a esta planta...'}
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            {/* PILLS SUPERIORES COMPACTAS CON FLEX-WRAP (100% contenidas dentro de pantalla) */}
+            <View style={styles.metaPillsWrap}>
+              <TouchableOpacity
+                style={styles.metaPillSpace}
+                onPress={() => {
+                  if (onRelocatePlant) {
+                    triggerHaptic();
+                    onClose();
+                    setTimeout(() => onRelocatePlant(plant), 200);
+                  }
+                }}
+                activeOpacity={onRelocatePlant ? 0.78 : 1}
+              >
+                <TreegohIcon name="espacios_microclimas" size={12} color="#E6E8C4" glow={false} />
+                <Text style={styles.metaPillSpaceText} numberOfLines={1} ellipsizeMode="tail">
+                  {plant.spaceName}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.metaPillAction}
                 onPress={() => {
                   triggerHaptic();
                   setIsCorrectSpeciesOpen(true);
                 }}
-                activeOpacity={0.8}
+                activeOpacity={0.78}
               >
-                <TreegohIcon name="biblia_plantas" size={13} color="#E6E8C4" glow={false} />
-                <Text style={styles.correctSpeciesQuickText}>Corregir especie</Text>
+                <TreegohIcon name="biblia_plantas" size={12} color="#E6E8C4" glow={false} />
+                <Text style={styles.metaPillActionText} numberOfLines={1}>
+                  Corregir especie
+                </Text>
               </TouchableOpacity>
 
-              {/* Botón explícito e inconfundible de cerrar ficha */}
-              <TouchableOpacity
-                style={styles.sheetCloseBtn}
-                onPress={handleDismiss}
-                activeOpacity={0.75}
-                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                accessibilityLabel="Cerrar ficha de la planta"
-              >
-                <TreegohIcon name="cierre" size={15} color="#FFFFFF" glow={false} />
-              </TouchableOpacity>
+              <View style={styles.metaPillStatus}>
+                <TreegohIcon
+                  name="escudo_fitosanitario"
+                  size={12}
+                  color={plant.isPetSafe ? '#86EFAC' : '#FDE68A'}
+                  glow={false}
+                />
+                <Text
+                  style={[
+                    styles.metaPillStatusText,
+                    { color: plant.isPetSafe ? '#86EFAC' : '#FDE68A' },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {plant.isPetSafe ? 'Apta mascotas' : 'Precaución mascotas'}
+                </Text>
+              </View>
             </View>
           </View>
 
-          <ScrollView
-            style={styles.sheetScroll}
-            contentContainerStyle={styles.sheetScrollContent}
-            showsVerticalScrollIndicator={false}
-            bounces={true}
-            scrollEventThrottle={16}
-            onScroll={(e) => {
-              scrollOffsetY.current = e.nativeEvent.contentOffset.y;
-            }}
-            onScrollEndDrag={(e) => {
-              const y = e.nativeEvent.contentOffset.y;
-              const vy = e.nativeEvent.velocity?.y || 0;
-              if (y < -45 || vy < -0.6) {
-                handleDismiss();
-              }
-            }}
-          >
-            {/* HERO CARD: FOTO + IDENTIDAD + ACCIONES FOTOGRÁFICAS (con soporte de arrastre hacia abajo) */}
-            <View style={styles.photoContainer} {...photoPanResponder.panHandlers}>
-              <BotanicalImage
-                uri={plant.imageUrl}
-                style={styles.plantHeroImage}
-                commonName={plant.commonName}
-              />
-              <GlassCardSheen />
-
-              {/* Botón flotante para cambiar foto */}
-              <TouchableOpacity
-                style={styles.changePhotoFloatingBtn}
-                onPress={() => {
-                  triggerHaptic();
-                  setIsPhotoMenuOpen(true);
-                }}
-                activeOpacity={0.85}
-              >
-                <TreegohIcon name="camara_diagnostica" size={14} color="#0B130E" glow={false} />
-                <Text style={styles.changePhotoFloatingText}>Cambiar foto</Text>
-              </TouchableOpacity>
-
-              <View style={styles.photoBottomOverlay}>
-                <View style={styles.nameHeaderRow}>
-                  <Text style={styles.heroCommonName}>{plant.commonName}</Text>
-                </View>
-
-                <Text style={styles.heroScientificName}>
-                  {plant.scientificName} {plant.family ? `· ${plant.family}` : ''}
-                </Text>
-
-                {/* Apodo editable */}
-                {isNicknameEditing ? (
-                  <View style={styles.nicknameEditRow}>
-                    <TextInput
-                      style={styles.nicknameInput}
-                      value={nicknameDraft}
-                      onChangeText={setNicknameDraft}
-                      placeholder="Apodo cariñoso..."
-                      placeholderTextColor="rgba(255, 255, 255, 0.4)"
-                      autoFocus
-                    />
-                    <TouchableOpacity style={styles.nicknameSaveBtn} onPress={handleSaveNickname}>
-                      <Text style={styles.nicknameSaveText}>Guardar</Text>
-                    </TouchableOpacity>
-                  </View>
-                ) : (
-                  <TouchableOpacity
-                    style={styles.nicknameDisplayRow}
-                    onPress={() => setIsNicknameEditing(true)}
-                    activeOpacity={0.7}
+          {/* BARRA DE PESTAÑAS CLÍNICAS */}
+          <View style={styles.clinicalTabsContainer}>
+            {[
+              { id: 'historia', label: 'Historia' },
+              { id: 'cuidados', label: 'Luz y Salud' },
+              { id: 'bitacora', label: `Bitácora (${(plant.clinicalLog || []).length})` },
+            ].map(t => {
+              const isSel = activeTab === t.id;
+              return (
+                <TouchableOpacity
+                  key={t.id}
+                  style={[styles.clinicalTabItem, isSel && styles.clinicalTabItemActive]}
+                  onPress={() => {
+                    triggerHaptic();
+                    setActiveTab(t.id as ClinicalTab);
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <Text
+                    style={[styles.clinicalTabText, isSel && styles.clinicalTabTextActive]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.85}
                   >
-                    <Text style={styles.heroNickname}>
-                      {plant.nickname ? `«${plant.nickname}»` : 'Añadir apodo a esta planta...'}
-                    </Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            </View>
-
-            {/* BARRA DE PESTAÑAS CLÍNICAS */}
-            <View style={styles.clinicalTabsContainer}>
-              {[
-                { id: 'historia', label: 'Historia Clínica' },
-                { id: 'cuidados', label: 'Biometría & Luz' },
-                { id: 'bitacora', label: `Bitácora (${(plant.clinicalLog || []).length})` },
-              ].map(t => {
-                const isSel = activeTab === t.id;
-                return (
-                  <TouchableOpacity
-                    key={t.id}
-                    style={[styles.clinicalTabItem, isSel && styles.clinicalTabItemActive]}
-                    onPress={() => {
-                      triggerHaptic();
-                      setActiveTab(t.id as ClinicalTab);
-                    }}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.clinicalTabText, isSel && styles.clinicalTabTextActive]}>
-                      {t.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+                    {t.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
 
             {/* ======================================================== */}
             {/* PESTAÑA 1: HISTORIA CLÍNICA & PARÁMETROS VITALES */}
@@ -1559,14 +1465,14 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
                 </TouchableOpacity>
               )}
 
-              {/* Botón explícito para cerrar la ficha al final */}
+              {/* Botón explícito para volver al santuario al final */}
               <TouchableOpacity
                 style={styles.closeSheetBottomBtn}
                 onPress={handleDismiss}
                 activeOpacity={0.8}
               >
-                <TreegohIcon name="cierre" size={14} color="#E6E8C4" glow={false} />
-                <Text style={styles.closeSheetBottomText}>Cerrar ficha de la planta</Text>
+                <TreegohIcon name="flecha_volver" size={14} color="#E6E8C4" glow={false} />
+                <Text style={styles.closeSheetBottomText}>Volver al santuario</Text>
               </TouchableOpacity>
 
               {/* Retirar planta */}
@@ -1583,77 +1489,82 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
               </TouchableOpacity>
             </View>
           </ScrollView>
-        </Animated.View>
 
         {/* ======================================================== */}
-        {/* SUB-MODAL 1: CORREGIR ESPECIE (CARGA DIFERIDA BAJO DEMANDA) */}
+        {/* SUB-MODAL 1: CORREGIR ESPECIE (PANTALLA COMPLETA DEDICADA) */}
         {/* ======================================================== */}
         {isCorrectSpeciesOpen && (
           <Modal
             visible={isCorrectSpeciesOpen}
             animationType="slide"
-            transparent={true}
+            presentationStyle="fullScreen"
+            transparent={false}
             onRequestClose={() => setIsCorrectSpeciesOpen(false)}
           >
-            <View style={styles.subModalOverlay}>
-              <BlurView intensity={80} tint="dark" style={StyleSheet.absoluteFill} />
-              <View style={[styles.subModalSheet, { paddingTop: Math.max(insets.top, 20), paddingBottom: safeBottom + 10 }]}>
-                <View style={styles.subModalHeader}>
-                  <View>
-                    <Text style={styles.subModalTitle}>Corregir Especie</Text>
-                    <Text style={styles.subModalSubtitle}>
-                      Selecciona la especie correcta de nuestro catálogo botánico
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    style={styles.subModalCloseBtn}
-                    onPress={() => setIsCorrectSpeciesOpen(false)}
-                  >
-                    <TreegohIcon name="flecha_volver" size={16} color="#FFFFFF" glow={false} />
-                  </TouchableOpacity>
+            <View style={[styles.subModalFullScreen, { paddingTop: safeTop + 8, paddingBottom: safeBottom + 12 }]}>
+              <View style={styles.subModalHeader}>
+                <View style={styles.subModalHeaderTextCol}>
+                  <Text style={styles.subModalTitle}>Corregir especie</Text>
+                  <Text style={styles.subModalSubtitle}>
+                    Selecciona la especie correcta de nuestro catálogo botánico
+                  </Text>
                 </View>
-
-                {/* Buscador de especies */}
-                <View style={styles.searchBarBox}>
-                  <TreegohIcon name="busqueda_typesense" size={15} color="#94A3B8" glow={false} />
-                  <TextInput
-                    style={styles.searchBarInput}
-                    value={speciesSearchQuery}
-                    onChangeText={setSpeciesSearchQuery}
-                    placeholder="Buscar por nombre común o científico (ej: Monstera, Ficus...)"
-                    placeholderTextColor="rgba(255, 255, 255, 0.4)"
-                    autoCapitalize="none"
-                  />
-                </View>
-
-                <ScrollView style={styles.speciesListScroll} showsVerticalScrollIndicator={false}>
-                  {matchingSpecies.map(sp => (
-                    <TouchableOpacity
-                      key={sp.id}
-                      style={styles.speciesItemRow}
-                      onPress={() => handleSelectCorrectSpecies(sp)}
-                      activeOpacity={0.8}
-                    >
-                      <Image source={{ uri: sp.imageUrl }} style={styles.speciesItemThumb} />
-                      <View style={styles.speciesItemInfoCol}>
-                        <Text style={styles.speciesItemCommon}>{sp.commonName}</Text>
-                        <Text style={styles.speciesItemScientific}>
-                          {sp.scientificName} · {sp.family}
-                        </Text>
-                        <Text style={styles.speciesItemTrait} numberOfLines={1}>
-                          {sp.trait}
-                        </Text>
-                      </View>
-                      <TreegohIcon
-                        name="flecha_adelante"
-                        size={14}
-                        color="rgba(255, 255, 255, 0.5)"
-                        glow={false}
-                      />
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
+                <TouchableOpacity
+                  style={styles.subModalCloseBtn}
+                  onPress={() => setIsCorrectSpeciesOpen(false)}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
+                  <TreegohIcon name="cierre" size={15} color="#FFFFFF" glow={false} />
+                </TouchableOpacity>
               </View>
+
+              {/* Buscador de especies */}
+              <View style={styles.searchBarBox}>
+                <TreegohIcon name="busqueda_typesense" size={15} color="#94A3B8" glow={false} />
+                <TextInput
+                  style={styles.searchBarInput}
+                  value={speciesSearchQuery}
+                  onChangeText={setSpeciesSearchQuery}
+                  placeholder="Buscar nombre común o científico..."
+                  placeholderTextColor="rgba(255, 255, 255, 0.4)"
+                  autoCapitalize="none"
+                />
+              </View>
+
+              <ScrollView
+                style={styles.speciesListScroll}
+                contentContainerStyle={styles.speciesListContent}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                {matchingSpecies.map(sp => (
+                  <TouchableOpacity
+                    key={sp.id}
+                    style={styles.speciesItemRow}
+                    onPress={() => handleSelectCorrectSpecies(sp)}
+                    activeOpacity={0.8}
+                  >
+                    <Image source={{ uri: sp.imageUrl }} style={styles.speciesItemThumb} />
+                    <View style={styles.speciesItemInfoCol}>
+                      <Text style={styles.speciesItemCommon} numberOfLines={1}>
+                        {sp.commonName}
+                      </Text>
+                      <Text style={styles.speciesItemScientific} numberOfLines={1}>
+                        {sp.scientificName} · {sp.family}
+                      </Text>
+                      <Text style={styles.speciesItemTrait} numberOfLines={1}>
+                        {sp.trait}
+                      </Text>
+                    </View>
+                    <TreegohIcon
+                      name="flecha_adelante"
+                      size={14}
+                      color="rgba(255, 255, 255, 0.5)"
+                      glow={false}
+                    />
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
             </View>
           </Modal>
         )}
@@ -1674,8 +1585,8 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
                 activeOpacity={1}
                 onPress={() => setIsPhotoMenuOpen(false)}
               />
-              <View style={[styles.photoActionCard, { paddingBottom: safeBottom + 12 }]}>
-                <Text style={styles.photoActionTitle}>Actualizar Fotografía de la Planta</Text>
+              <View style={[styles.photoActionCard, { paddingBottom: safeBottom + 18 }]}>
+                <Text style={styles.photoActionTitle}>Actualizar fotografía</Text>
                 <Text style={styles.photoActionSub}>
                   Elige el origen para registrar el estado visual de tu especie:
                 </Text>
@@ -1716,7 +1627,7 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
         )}
 
         {/* ======================================================== */}
-        {/* SUB-MODAL 3: SELECTOR DE FECHAS RELATIVAS (CARGA DIFERIDA) */}
+        {/* SUB-MODAL 3: SELECTOR DE FECHAS RELATIVAS (CON SCROLL SEGURO) */}
         {/* ======================================================== */}
         {isDatePickModalOpen && (
           <Modal
@@ -1731,7 +1642,7 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
                 activeOpacity={1}
                 onPress={() => setIsDatePickModalOpen(false)}
               />
-              <View style={[styles.photoActionCard, { paddingBottom: safeBottom + 12 }]}>
+              <View style={[styles.photoActionCard, styles.datePickCardMax, { paddingBottom: safeBottom + 16 }]}>
                 <Text style={styles.photoActionTitle}>
                   {datePickTarget === 'compra'
                     ? '¿Cuándo compraste o adoptaste la planta?'
@@ -1740,27 +1651,32 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
                     : '¿Cuándo aplicaste fertilizante?'}
                 </Text>
 
-                {[
-                  { label: 'Hoy', days: 0 },
-                  { label: 'Ayer', days: 1 },
-                  { label: 'Hace 3 días', days: 3 },
-                  { label: 'Hace 1 semana', days: 7 },
-                  { label: 'Hace 2 semanas', days: 14 },
-                  { label: 'Hace 1 mes', days: 30 },
-                  { label: 'Hace 3 meses', days: 90 },
-                  { label: 'Hace 6 meses', days: 180 },
-                  { label: 'Hace 1 año', days: 365 },
-                ].map(opt => (
-                  <TouchableOpacity
-                    key={opt.label}
-                    style={styles.dateOptionBtn}
-                    onPress={() => handleSetPurchasedRelative(opt.days, opt.label)}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.dateOptionLabel}>{opt.label}</Text>
-                    <TreegohIcon name="check_verificado" size={13} color="#E6E8C4" glow={false} />
-                  </TouchableOpacity>
-                ))}
+                <ScrollView
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={styles.dateOptionsScrollContent}
+                >
+                  {[
+                    { label: 'Hoy', days: 0 },
+                    { label: 'Ayer', days: 1 },
+                    { label: 'Hace 3 días', days: 3 },
+                    { label: 'Hace 1 semana', days: 7 },
+                    { label: 'Hace 2 semanas', days: 14 },
+                    { label: 'Hace 1 mes', days: 30 },
+                    { label: 'Hace 3 meses', days: 90 },
+                    { label: 'Hace 6 meses', days: 180 },
+                    { label: 'Hace 1 año', days: 365 },
+                  ].map(opt => (
+                    <TouchableOpacity
+                      key={opt.label}
+                      style={styles.dateOptionBtn}
+                      onPress={() => handleSetPurchasedRelative(opt.days, opt.label)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.dateOptionLabel}>{opt.label}</Text>
+                      <TreegohIcon name="check_verificado" size={13} color="#E6E8C4" glow={false} />
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
 
                 <TouchableOpacity
                   style={styles.cancelPhotoBtn}
@@ -1774,76 +1690,79 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
         )}
 
         {/* ======================================================== */}
-        {/* SUB-MODAL 4: REGISTRAR TRASPLANTE (CARGA DIFERIDA) */}
+        {/* SUB-MODAL 4: REGISTRAR TRASPLANTE (PANTALLA COMPLETA DEDICADA) */}
         {/* ======================================================== */}
         {isRepotModalOpen && (
           <Modal
             visible={isRepotModalOpen}
             animationType="slide"
-            transparent={true}
+            presentationStyle="fullScreen"
+            transparent={false}
             onRequestClose={() => setIsRepotModalOpen(false)}
           >
-            <View style={styles.subModalOverlay}>
-              <BlurView intensity={80} tint="dark" style={StyleSheet.absoluteFill} />
-              <View style={[styles.subModalSheet, { paddingTop: Math.max(insets.top, 20), paddingBottom: safeBottom + 12 }]}>
-                <View style={styles.subModalHeader}>
-                  <View>
-                    <Text style={styles.subModalTitle}>Registrar Trasplante</Text>
-                    <Text style={styles.subModalSubtitle}>
-                      Indica el diámetro de la nueva maceta y el sustrato empleado
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    style={styles.subModalCloseBtn}
-                    onPress={() => setIsRepotModalOpen(false)}
-                  >
-                    <TreegohIcon name="flecha_volver" size={16} color="#FFFFFF" glow={false} />
-                  </TouchableOpacity>
+            <View style={[styles.subModalFullScreen, { paddingTop: safeTop + 8, paddingBottom: safeBottom + 16 }]}>
+              <View style={styles.subModalHeader}>
+                <View style={styles.subModalHeaderTextCol}>
+                  <Text style={styles.subModalTitle}>Registrar trasplante</Text>
+                  <Text style={styles.subModalSubtitle}>
+                    Indica el diámetro de la nueva maceta y el sustrato empleado
+                  </Text>
                 </View>
+                <TouchableOpacity
+                  style={styles.subModalCloseBtn}
+                  onPress={() => setIsRepotModalOpen(false)}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
+                  <TreegohIcon name="cierre" size={15} color="#FFFFFF" glow={false} />
+                </TouchableOpacity>
+              </View>
 
-                <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
-                  <Text style={styles.formSectionLabel}>Diámetro de la nueva maceta</Text>
-                  <View style={styles.potChipsRow}>
-                    {[12, 14, 16, 18, 20, 22, 25, 30].map(dia => (
-                      <TouchableOpacity
-                        key={dia}
-                        style={[
-                          styles.potChip,
-                          plant.potDiameterCm === dia && styles.potChipActive,
-                        ]}
-                        onPress={() => {
-                          handleApplyRepot(dia, plant.substrateType || 'Sustrato Universal Aireado con Perlita');
-                        }}
-                      >
-                        <Text style={[styles.potChipText, plant.potDiameterCm === dia && styles.potChipTextActive]}>
-                          {dia} cm
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-
-                  <Text style={[styles.formSectionLabel, { marginTop: 24 }]}>Tipo de sustrato utilizado</Text>
-                  {[
-                    'Sustrato Universal Aireado con Perlita',
-                    'Mezcla Aroid (Corteza de pino + Perlita + Arlita)',
-                    'Fibra de Coco con Humus de Lombriz',
-                    'Sustrato Drenante para Cactus y Suculentas',
-                    'Musgo Sphagnum Vivo para Epífitas',
-                  ].map(subName => (
+              <ScrollView
+                style={{ flex: 1 }}
+                contentContainerStyle={styles.repotScrollContent}
+                showsVerticalScrollIndicator={false}
+              >
+                <Text style={styles.formSectionLabel}>Diámetro de la nueva maceta</Text>
+                <View style={styles.potChipsRow}>
+                  {[12, 14, 16, 18, 20, 22, 25, 30].map(dia => (
                     <TouchableOpacity
-                      key={subName}
-                      style={styles.substrateOptionBtn}
+                      key={dia}
+                      style={[
+                        styles.potChip,
+                        plant.potDiameterCm === dia && styles.potChipActive,
+                      ]}
                       onPress={() => {
-                        handleApplyRepot(plant.potDiameterCm || 16, subName);
+                        handleApplyRepot(dia, plant.substrateType || 'Sustrato Universal Aireado con Perlita');
                       }}
-                      activeOpacity={0.8}
                     >
-                      <TreegohIcon name="sustrato_aireacion" size={15} color="#E6E8C4" glow={false} />
-                      <Text style={styles.substrateOptionText}>{subName}</Text>
+                      <Text style={[styles.potChipText, plant.potDiameterCm === dia && styles.potChipTextActive]}>
+                        {dia} cm
+                      </Text>
                     </TouchableOpacity>
                   ))}
-                </ScrollView>
-              </View>
+                </View>
+
+                <Text style={[styles.formSectionLabel, { marginTop: 28 }]}>Tipo de sustrato utilizado</Text>
+                {[
+                  'Sustrato Universal Aireado con Perlita',
+                  'Mezcla Aroid (Corteza de pino + Perlita + Arlita)',
+                  'Fibra de Coco con Humus de Lombriz',
+                  'Sustrato Drenante para Cactus y Suculentas',
+                  'Musgo Sphagnum Vivo para Epífitas',
+                ].map(subName => (
+                  <TouchableOpacity
+                    key={subName}
+                    style={styles.substrateOptionBtn}
+                    onPress={() => {
+                      handleApplyRepot(plant.potDiameterCm || 16, subName);
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <TreegohIcon name="sustrato_aireacion" size={15} color="#E6E8C4" glow={false} />
+                    <Text style={styles.substrateOptionText}>{subName}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
             </View>
           </Modal>
         )}
@@ -1853,120 +1772,75 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
 });
 
 const styles = StyleSheet.create({
-  modalOverlay: {
+  // PANTALLA DEDICADA FULL-SCREEN (sin desplegable top ni cierre accidental al deslizar)
+  screenContainer: {
     flex: 1,
-    backgroundColor: 'rgba(8, 14, 10, 0.82)',
-    justifyContent: 'flex-end',
-  },
-  sheetContainer: {
     width: '100%',
-    height: '92%',
-    maxHeight: '94%',
-    backgroundColor: '#0D1510',
-    borderTopLeftRadius: 32,
-    borderTopRightRadius: 32,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-    paddingTop: 10,
-    paddingHorizontal: 20,
-    gap: 14,
+    backgroundColor: '#0B120E',
   },
-  dragHandleWrap: {
+  topNavBar: {
     width: '100%',
-    alignItems: 'center',
-    paddingTop: 4,
-    paddingBottom: 8,
-    gap: 4,
-  },
-  dragHandleBar: {
-    width: 44,
-    height: 5,
-    borderRadius: 2.5,
-    backgroundColor: 'rgba(255, 255, 255, 0.35)',
-  },
-  dragHintRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    marginTop: 2,
-    opacity: 0.65,
-  },
-  dragHintText: {
-    fontFamily: Fonts.light,
-    fontSize: 10.5,
-    color: 'rgba(255, 255, 255, 0.8)',
-    letterSpacing: 0.2,
-  },
-  sheetTopRow: {
-    flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingBottom: 2,
+    paddingHorizontal: 20,
+    paddingBottom: 14,
+    backgroundColor: '#0B120E',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.07)',
+    gap: 10,
   },
-  sheetSpaceTag: {
+  navBackBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    backgroundColor: 'rgba(230, 232, 196, 0.1)',
-    borderWidth: 1,
-    borderColor: 'rgba(230, 232, 196, 0.22)',
-    borderRadius: 16,
-    paddingVertical: 7,
+    paddingVertical: 8,
     paddingHorizontal: 13,
-  },
-  sheetSpaceTagText: {
-    fontFamily: Fonts.regular,
-    fontSize: 12.5,
-    color: '#E6E8C4',
-    letterSpacing: 0.2,
-  },
-  topRightActionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  correctSpeciesQuickBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.14)',
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    borderRadius: 16,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    flexShrink: 0,
   },
-  correctSpeciesQuickText: {
+  navBackText: {
     fontFamily: Fonts.regular,
-    fontSize: 11.5,
-    color: '#E6E8C4',
+    fontSize: 13.5,
+    fontWeight: '400',
+    color: '#FFFFFF',
+    letterSpacing: 0.1,
   },
-  sheetCloseBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.18)',
-    alignItems: 'center',
-    justifyContent: 'center',
+  navCenterTitle: {
+    flex: 1,
+    minWidth: 0,
+    textAlign: 'center',
+    fontFamily: Fonts.light,
+    fontSize: 13.5,
+    fontWeight: '300',
+    color: 'rgba(255, 255, 255, 0.62)',
+    letterSpacing: 0.3,
+  },
+  navRightSpacer: {
+    width: 78,
+    flexShrink: 0,
   },
   sheetScroll: {
     flex: 1,
+    width: '100%',
   },
   sheetScrollContent: {
-    gap: 20,
-    paddingBottom: 36,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    gap: 24,
   },
-  // HERO PHOTO
+  // HERO PHOTO (limpio, sin texto agolpado encima)
   photoContainer: {
     width: '100%',
-    height: 275,
+    height: 256,
     borderRadius: 26,
     overflow: 'hidden',
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: 'rgba(255, 255, 255, 0.09)',
     position: 'relative',
   },
   plantHeroImage: {
@@ -1981,10 +1855,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#E6E8C4',
+    backgroundColor: 'rgba(230, 232, 196, 0.94)',
     paddingVertical: 7,
-    paddingHorizontal: 13,
-    borderRadius: 18,
+    paddingHorizontal: 12,
+    borderRadius: 999,
     zIndex: 10,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
@@ -1995,90 +1869,165 @@ const styles = StyleSheet.create({
   changePhotoFloatingText: {
     fontFamily: Fonts.regular,
     fontSize: 11.5,
-    fontWeight: '600',
+    fontWeight: '400',
     color: '#0B130E',
   },
-  photoBottomOverlay: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: 'rgba(8, 14, 10, 0.88)',
-    paddingVertical: 18,
-    paddingHorizontal: 20,
-    gap: 5,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.06)',
-  },
-  nameHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+  // BLOQUE DE IDENTIDAD + PILLS COMPACTAS ENVOLVENTES (100% contenidas dentro de pantalla)
+  identityBlock: {
+    width: '100%',
+    paddingHorizontal: 4,
+    gap: 8,
   },
   heroCommonName: {
     fontFamily: Fonts.regular,
-    fontSize: 22,
-    fontWeight: '600',
+    fontSize: 26,
+    fontWeight: '400',
     color: '#FFFFFF',
-    letterSpacing: -0.3,
+    letterSpacing: -0.4,
+    lineHeight: 32,
   },
   heroScientificName: {
     fontFamily: Fonts.light,
-    fontSize: 13.5,
+    fontSize: 14,
+    fontWeight: '300',
     color: 'rgba(230, 232, 196, 0.85)',
     fontStyle: 'italic',
-    letterSpacing: 0.1,
+    letterSpacing: 0.15,
+    lineHeight: 20,
   },
   nicknameDisplayRow: {
-    marginTop: 4,
+    alignSelf: 'flex-start',
+    paddingVertical: 3,
   },
   heroNickname: {
     fontFamily: Fonts.light,
-    fontSize: 12.5,
+    fontSize: 13.5,
+    fontWeight: '300',
     color: '#86EFAC',
     letterSpacing: 0.2,
   },
   nicknameEditRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginTop: 6,
+    gap: 10,
+    marginTop: 4,
+    width: '100%',
   },
   nicknameInput: {
     flex: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    minWidth: 0,
+    backgroundColor: 'rgba(255, 255, 255, 0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     fontFamily: Fonts.regular,
-    fontSize: 12.5,
+    fontSize: 13.5,
+    fontWeight: '400',
     color: '#FFFFFF',
   },
   nicknameSaveBtn: {
     backgroundColor: '#86EFAC',
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    flexShrink: 0,
   },
   nicknameSaveText: {
     fontFamily: Fonts.regular,
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 13,
+    fontWeight: '400',
     color: '#0B130E',
   },
-  // TABS
+  metaPillsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 8,
+    width: '100%',
+  },
+  metaPillSpace: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: '100%',
+    flexShrink: 1,
+    backgroundColor: 'rgba(230, 232, 196, 0.11)',
+    borderWidth: 1,
+    borderColor: 'rgba(230, 232, 196, 0.24)',
+    borderRadius: 999,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+  },
+  metaPillSpaceText: {
+    fontFamily: Fonts.regular,
+    fontSize: 12,
+    fontWeight: '400',
+    color: '#E6E8C4',
+    letterSpacing: 0.15,
+    flexShrink: 1,
+  },
+  metaPillAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: '100%',
+    flexShrink: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+    borderRadius: 999,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+  },
+  metaPillActionText: {
+    fontFamily: Fonts.regular,
+    fontSize: 12,
+    fontWeight: '400',
+    color: '#FFFFFF',
+    letterSpacing: 0.1,
+    flexShrink: 1,
+  },
+  metaPillStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: '100%',
+    flexShrink: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.10)',
+    borderRadius: 999,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+  },
+  metaPillStatusText: {
+    fontFamily: Fonts.light,
+    fontSize: 12,
+    fontWeight: '300',
+    letterSpacing: 0.1,
+    flexShrink: 1,
+  },
+  // TABS CLÍNICAS
   clinicalTabsContainer: {
     flexDirection: 'row',
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    width: '100%',
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
     borderRadius: 18,
-    padding: 4,
+    padding: 5,
+    gap: 4,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.06)',
+    borderColor: 'rgba(255, 255, 255, 0.08)',
   },
   clinicalTabItem: {
     flex: 1,
-    paddingVertical: 10,
+    minWidth: 0,
+    paddingVertical: 11,
+    paddingHorizontal: 6,
     alignItems: 'center',
+    justifyContent: 'center',
     borderRadius: 14,
   },
   clinicalTabItemActive: {
@@ -2091,30 +2040,35 @@ const styles = StyleSheet.create({
   clinicalTabText: {
     fontFamily: Fonts.regular,
     fontSize: 12.5,
-    color: 'rgba(255, 255, 255, 0.65)',
+    fontWeight: '400',
+    color: 'rgba(255, 255, 255, 0.68)',
     letterSpacing: 0.1,
   },
   clinicalTabTextActive: {
     color: '#0B130E',
-    fontWeight: '600',
+    fontWeight: '400',
   },
   tabSection: {
-    gap: 18,
+    width: '100%',
+    gap: 20,
   },
-  // CLINICAL CARDS - AHORA MÁS AMPLIAS, EXPANDIDAS Y RELAJADAS
+  // CLINICAL CARDS — AIREADAS, CON GENEROSO PADDING INTERNO Y CERO DESBORDAMIENTO
   clinicalCard: {
-    backgroundColor: 'rgba(255, 255, 255, 0.035)',
+    width: '100%',
+    backgroundColor: 'rgba(255, 255, 255, 0.045)',
     borderRadius: 24,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.07)',
-    padding: 20,
-    gap: 14,
+    borderColor: 'rgba(255, 255, 255, 0.085)',
+    paddingVertical: 22,
+    paddingHorizontal: 22,
+    gap: 18,
     overflow: 'hidden',
   },
   cardHeaderRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: 14,
+    width: '100%',
   },
   iconCircleSmall: {
     width: 44,
@@ -2123,44 +2077,52 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   cardTitleCol: {
     flex: 1,
+    minWidth: 0,
+    gap: 4,
   },
   cardTitle: {
     fontFamily: Fonts.regular,
-    fontSize: 15.5,
-    fontWeight: '600',
+    fontSize: 16,
+    fontWeight: '400',
     color: '#FFFFFF',
     letterSpacing: -0.1,
+    lineHeight: 22,
   },
   cardSubTitle: {
     fontFamily: Fonts.light,
-    fontSize: 12.5,
-    color: 'rgba(255, 255, 255, 0.65)',
-    marginTop: 3,
-    lineHeight: 17,
+    fontSize: 13,
+    fontWeight: '300',
+    color: 'rgba(255, 255, 255, 0.68)',
+    lineHeight: 19,
   },
   metricRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    gap: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.04)',
+    borderColor: 'rgba(255, 255, 255, 0.06)',
   },
   metricLabel: {
     fontFamily: Fonts.light,
-    fontSize: 13,
-    color: 'rgba(255, 255, 255, 0.75)',
+    fontSize: 13.5,
+    fontWeight: '300',
+    color: 'rgba(255, 255, 255, 0.76)',
+    flexShrink: 1,
   },
   metricValue: {
     fontFamily: Fonts.regular,
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 13.5,
+    fontWeight: '400',
   },
   metricValueOk: {
     color: '#86EFAC',
@@ -2171,69 +2133,80 @@ const styles = StyleSheet.create({
   cardDescriptionText: {
     fontFamily: Fonts.light,
     fontSize: 13.5,
-    color: 'rgba(255, 255, 255, 0.72)',
-    lineHeight: 20,
+    fontWeight: '300',
+    color: 'rgba(255, 255, 255, 0.74)',
+    lineHeight: 21,
     letterSpacing: 0.1,
   },
   cardActionRow: {
     flexDirection: 'row',
     justifyContent: 'flex-start',
-    marginTop: 2,
+    width: '100%',
   },
   cardSecondaryActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    justifyContent: 'center',
+    gap: 8,
+    maxWidth: '100%',
+    backgroundColor: 'rgba(255, 255, 255, 0.065)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-    paddingVertical: 9,
-    paddingHorizontal: 14,
-    borderRadius: 14,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    paddingVertical: 13,
+    paddingHorizontal: 16,
+    borderRadius: 16,
   },
   cardSecondaryActionText: {
     fontFamily: Fonts.regular,
-    fontSize: 12,
+    fontSize: 13,
+    fontWeight: '400',
     color: '#E6E8C4',
     letterSpacing: 0.1,
+    flexShrink: 1,
   },
   cardButtonsDoubleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    marginTop: 6,
+    width: '100%',
   },
   btnLogPrimary: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
     backgroundColor: '#86EFAC',
-    paddingVertical: 12,
-    borderRadius: 15,
+    paddingVertical: 14,
+    paddingHorizontal: 14,
+    borderRadius: 16,
   },
   btnLogPrimaryText: {
     fontFamily: Fonts.regular,
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 13.5,
+    fontWeight: '400',
     color: '#0B130E',
+    flexShrink: 1,
   },
   btnLogSecondary: {
-    paddingVertical: 12,
+    paddingVertical: 14,
     paddingHorizontal: 16,
-    borderRadius: 15,
+    borderRadius: 16,
     backgroundColor: 'rgba(255, 255, 255, 0.07)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    flexShrink: 0,
   },
   btnLogSecondaryText: {
     fontFamily: Fonts.regular,
     fontSize: 13,
+    fontWeight: '400',
     color: '#FFFFFF',
   },
   badgeRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
   },
@@ -2241,39 +2214,47 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(253, 230, 138, 0.12)',
     borderWidth: 1,
     borderColor: 'rgba(253, 230, 138, 0.25)',
-    borderRadius: 12,
-    paddingVertical: 5,
-    paddingHorizontal: 10,
+    borderRadius: 999,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
   },
   lightStatusBadgeText: {
     fontFamily: Fonts.regular,
     fontSize: 12,
+    fontWeight: '400',
     color: '#FDE68A',
   },
   traitCallout: {
     fontFamily: Fonts.light,
-    fontSize: 13,
+    fontSize: 13.5,
+    fontWeight: '300',
     color: '#86EFAC',
     fontStyle: 'italic',
-    lineHeight: 19,
-    backgroundColor: 'rgba(134, 239, 172, 0.06)',
-    padding: 12,
-    borderRadius: 14,
+    lineHeight: 20,
+    backgroundColor: 'rgba(134, 239, 172, 0.07)',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: 16,
     borderLeftWidth: 3,
     borderLeftColor: '#86EFAC',
   },
   // BITÁCORA TIMELINE
   bitacoraHeaderRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 12,
     paddingHorizontal: 2,
-    marginBottom: 6,
+    marginBottom: 4,
+    width: '100%',
   },
   bitacoraSectionTitle: {
+    flex: 1,
+    minWidth: 150,
     fontFamily: Fonts.regular,
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 13.5,
+    fontWeight: '400',
     color: '#E6E8C4',
     textTransform: 'uppercase',
     letterSpacing: 0.6,
@@ -2281,91 +2262,105 @@ const styles = StyleSheet.create({
   addNoteBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
     backgroundColor: '#E6E8C4',
-    paddingVertical: 7,
-    paddingHorizontal: 13,
-    borderRadius: 14,
+    paddingVertical: 9,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    flexShrink: 0,
   },
   addNoteBtnText: {
     fontFamily: Fonts.regular,
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 12.5,
+    fontWeight: '400',
     color: '#0B130E',
   },
   newNoteBox: {
+    width: '100%',
     backgroundColor: 'rgba(255, 255, 255, 0.05)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-    borderRadius: 20,
-    padding: 16,
-    gap: 12,
+    borderColor: 'rgba(255, 255, 255, 0.11)',
+    borderRadius: 22,
+    padding: 20,
+    gap: 14,
   },
   newNoteInput: {
     fontFamily: Fonts.regular,
-    fontSize: 13,
+    fontSize: 14,
+    fontWeight: '400',
     color: '#FFFFFF',
-    minHeight: 65,
-    lineHeight: 18,
+    minHeight: 76,
+    lineHeight: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderRadius: 14,
+    padding: 14,
+    textAlignVertical: 'top',
   },
   newNoteActionsRow: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
-    gap: 10,
-  },
-  cancelNoteBtn: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-  },
-  cancelNoteText: {
-    fontFamily: Fonts.regular,
-    fontSize: 12,
-    color: 'rgba(255, 255, 255, 0.6)',
-  },
-  saveNoteBtn: {
-    backgroundColor: '#86EFAC',
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-  },
-  saveNoteText: {
-    fontFamily: Fonts.regular,
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#0B130E',
-  },
-  emptyBitacoraCard: {
-    backgroundColor: 'rgba(255, 255, 255, 0.025)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.06)',
-    borderRadius: 24,
-    padding: 28,
     alignItems: 'center',
     gap: 10,
   },
+  cancelNoteBtn: {
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+  },
+  cancelNoteText: {
+    fontFamily: Fonts.regular,
+    fontSize: 13,
+    fontWeight: '400',
+    color: 'rgba(255, 255, 255, 0.65)',
+  },
+  saveNoteBtn: {
+    backgroundColor: '#86EFAC',
+    paddingVertical: 10,
+    paddingHorizontal: 18,
+    borderRadius: 14,
+  },
+  saveNoteText: {
+    fontFamily: Fonts.regular,
+    fontSize: 13,
+    fontWeight: '400',
+    color: '#0B130E',
+  },
+  emptyBitacoraCard: {
+    width: '100%',
+    backgroundColor: 'rgba(255, 255, 255, 0.035)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.07)',
+    borderRadius: 24,
+    padding: 30,
+    alignItems: 'center',
+    gap: 12,
+  },
   emptyBitacoraTitle: {
     fontFamily: Fonts.regular,
-    fontSize: 15,
-    fontWeight: '600',
+    fontSize: 15.5,
+    fontWeight: '400',
     color: '#FFFFFF',
   },
   emptyBitacoraSub: {
     fontFamily: Fonts.light,
-    fontSize: 13,
+    fontSize: 13.5,
+    fontWeight: '300',
     color: 'rgba(255, 255, 255, 0.65)',
     textAlign: 'center',
-    lineHeight: 19,
+    lineHeight: 20,
   },
   timelineList: {
-    gap: 4,
+    width: '100%',
+    gap: 6,
   },
   timelineItem: {
     flexDirection: 'row',
     gap: 14,
+    width: '100%',
   },
   timelineLeftColumn: {
     alignItems: 'center',
     width: 24,
+    flexShrink: 0,
   },
   timelineDot: {
     width: 24,
@@ -2387,51 +2382,57 @@ const styles = StyleSheet.create({
   },
   timelineContentCard: {
     flex: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.035)',
+    minWidth: 0,
+    backgroundColor: 'rgba(255, 255, 255, 0.045)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.06)',
-    borderRadius: 18,
-    padding: 16,
-    marginBottom: 14,
-    gap: 5,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderRadius: 20,
+    padding: 18,
+    marginBottom: 16,
+    gap: 8,
   },
   timelineMetaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
   },
   timelineDateText: {
     fontFamily: Fonts.regular,
     fontSize: 12,
+    fontWeight: '400',
     color: '#E6E8C4',
     letterSpacing: 0.2,
   },
   timelineRelativeText: {
     fontFamily: Fonts.light,
-    fontSize: 11,
-    color: 'rgba(255, 255, 255, 0.5)',
+    fontSize: 11.5,
+    fontWeight: '300',
+    color: 'rgba(255, 255, 255, 0.55)',
   },
   timelineTitleText: {
     fontFamily: Fonts.regular,
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 14.5,
+    fontWeight: '400',
     color: '#FFFFFF',
-    marginTop: 2,
+    lineHeight: 20,
   },
   timelineNotesText: {
     fontFamily: Fonts.light,
-    fontSize: 12.5,
-    color: 'rgba(255, 255, 255, 0.7)',
-    lineHeight: 18,
+    fontSize: 13,
+    fontWeight: '300',
+    color: 'rgba(255, 255, 255, 0.72)',
+    lineHeight: 19,
   },
   gallerySection: {
     marginTop: 18,
-    gap: 12,
+    gap: 14,
   },
   galleryTitle: {
     fontFamily: Fonts.regular,
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '400',
     color: '#E6E8C4',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
@@ -2440,8 +2441,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
   },
   galleryThumbWrap: {
-    width: 84,
-    height: 84,
+    width: 88,
+    height: 88,
     borderRadius: 18,
     overflow: 'hidden',
     marginRight: 12,
@@ -2456,13 +2457,14 @@ const styles = StyleSheet.create({
   // TRATAMIENTOS Y RECORDATORIOS DE SEGUIMIENTO
   treatmentChipsRow: {
     flexDirection: 'row',
-    gap: 8,
-    paddingVertical: 2,
+    gap: 9,
+    paddingVertical: 4,
+    paddingRight: 8,
   },
   treatmentQuickChip: {
-    paddingHorizontal: 13,
-    paddingVertical: 8,
-    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
     backgroundColor: 'rgba(255, 255, 255, 0.07)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.14)',
@@ -2475,7 +2477,7 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.light,
     fontSize: 12.5,
     fontWeight: '300',
-    color: 'rgba(255, 255, 255, 0.85)',
+    color: 'rgba(255, 255, 255, 0.88)',
   },
   treatmentQuickChipTextSelected: {
     fontFamily: Fonts.regular,
@@ -2484,21 +2486,22 @@ const styles = StyleSheet.create({
   },
   noteDateLabel: {
     fontFamily: Fonts.light,
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '300',
-    color: 'rgba(255, 255, 255, 0.68)',
+    color: 'rgba(255, 255, 255, 0.72)',
     marginBottom: 4,
   },
   noteDateChipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 7,
-    marginBottom: 8,
+    gap: 8,
+    marginBottom: 6,
+    width: '100%',
   },
   noteDateChip: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
     backgroundColor: 'rgba(255, 255, 255, 0.06)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.14)',
@@ -2509,9 +2512,9 @@ const styles = StyleSheet.create({
   },
   noteDateChipText: {
     fontFamily: Fonts.light,
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '300',
-    color: 'rgba(255, 255, 255, 0.78)',
+    color: 'rgba(255, 255, 255, 0.8)',
   },
   noteDateChipTextActive: {
     fontFamily: Fonts.regular,
@@ -2519,109 +2522,123 @@ const styles = StyleSheet.create({
     color: '#0B130E',
   },
   followUpSuggestCard: {
+    width: '100%',
     backgroundColor: 'rgba(134, 239, 172, 0.10)',
     borderWidth: 1,
     borderColor: 'rgba(134, 239, 172, 0.36)',
-    borderRadius: 20,
-    padding: 16,
-    gap: 10,
+    borderRadius: 22,
+    padding: 22,
+    gap: 14,
     overflow: 'hidden',
   },
   followUpSuggestHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    width: '100%',
   },
   followUpSuggestTag: {
+    flex: 1,
+    minWidth: 0,
     fontFamily: Fonts.regular,
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '400',
     color: '#86EFAC',
     letterSpacing: 0.2,
   },
   followUpSuggestTitle: {
     fontFamily: Fonts.regular,
-    fontSize: 15,
+    fontSize: 15.5,
     fontWeight: '400',
     color: '#FFFFFF',
+    lineHeight: 21,
   },
   followUpSuggestBody: {
     fontFamily: Fonts.light,
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '300',
-    color: 'rgba(255, 255, 255, 0.78)',
-    lineHeight: 19,
+    color: 'rgba(255, 255, 255, 0.80)',
+    lineHeight: 20,
   },
   followUpActionsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
     marginTop: 4,
+    width: '100%',
   },
   followUpConfirmBtn: {
     flex: 1,
+    minWidth: 190,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
     backgroundColor: '#86EFAC',
     borderRadius: 16,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
+    paddingVertical: 13,
+    paddingHorizontal: 16,
   },
   followUpConfirmBtnText: {
     fontFamily: Fonts.regular,
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: '400',
     color: '#0B130E',
+    flexShrink: 1,
   },
   plantRemindersBlock: {
-    gap: 8,
+    width: '100%',
+    gap: 10,
     marginBottom: 4,
   },
   plantRemindersHeading: {
     fontFamily: Fonts.regular,
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '400',
-    color: 'rgba(255, 255, 255, 0.80)',
+    color: 'rgba(255, 255, 255, 0.82)',
     marginBottom: 2,
   },
   plantReminderRowCard: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 14,
     backgroundColor: 'rgba(255, 255, 255, 0.05)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.12)',
-    borderRadius: 16,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
+    borderRadius: 18,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
   },
   plantReminderRowDone: {
     opacity: 0.55,
   },
   reminderCheckCircle: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     borderWidth: 1.4,
     borderColor: '#86EFAC',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   reminderCheckCircleDone: {
     backgroundColor: '#86EFAC',
   },
   reminderInfoCol: {
     flex: 1,
-    gap: 2,
+    minWidth: 0,
+    gap: 3,
   },
   reminderTitleText: {
     fontFamily: Fonts.regular,
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: '400',
     color: '#FFFFFF',
+    lineHeight: 19,
   },
   reminderTitleTextDone: {
     textDecorationLine: 'line-through',
@@ -2629,53 +2646,62 @@ const styles = StyleSheet.create({
   },
   reminderMetaText: {
     fontFamily: Fonts.light,
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '300',
-    color: 'rgba(255, 255, 255, 0.60)',
+    color: 'rgba(255, 255, 255, 0.62)',
   },
   reminderDeleteBtn: {
-    padding: 4,
+    padding: 6,
+    flexShrink: 0,
   },
   // SYSTEM ACTIONS
   systemActionsSection: {
-    gap: 12,
-    marginTop: 14,
-    paddingTop: 10,
+    width: '100%',
+    gap: 14,
+    marginTop: 12,
+    paddingTop: 22,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.06)',
+    borderTopColor: 'rgba(255, 255, 255, 0.07)',
   },
   systemActionRowBtn: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    backgroundColor: 'rgba(255, 255, 255, 0.045)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: 'rgba(255, 255, 255, 0.09)',
     borderRadius: 18,
-    paddingVertical: 14,
+    paddingVertical: 16,
     paddingHorizontal: 18,
   },
   systemActionRowText: {
+    flex: 1,
+    minWidth: 0,
     fontFamily: Fonts.regular,
-    fontSize: 13,
+    fontSize: 13.5,
+    fontWeight: '400',
     color: '#FFFFFF',
     letterSpacing: 0.1,
   },
   closeSheetBottomBtn: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: 'rgba(255, 255, 255, 0.065)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.14)',
-    borderRadius: 16,
-    paddingVertical: 14,
-    marginTop: 6,
+    borderRadius: 18,
+    paddingVertical: 15,
+    paddingHorizontal: 18,
+    marginTop: 4,
   },
   closeSheetBottomText: {
     fontFamily: Fonts.regular,
-    fontSize: 13,
+    fontSize: 13.5,
+    fontWeight: '400',
     color: '#E6E8C4',
     letterSpacing: 0.2,
   },
@@ -2686,195 +2712,243 @@ const styles = StyleSheet.create({
   },
   deletePlantBtnText: {
     fontFamily: Fonts.regular,
-    fontSize: 12.5,
+    fontSize: 13,
+    fontWeight: '400',
     color: '#F87171',
     letterSpacing: 0.3,
   },
-  // SUB-MODALS
+  // SUB-MODALS (pantalla completa para Corregir Especie y Trasplante; diálogo aireado para Foto y Fechas)
+  subModalFullScreen: {
+    flex: 1,
+    width: '100%',
+    backgroundColor: '#0B120E',
+    paddingHorizontal: 20,
+    gap: 18,
+  },
   subModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    backgroundColor: 'rgba(5, 10, 7, 0.78)',
     justifyContent: 'flex-end',
-  },
-  subModalSheet: {
-    flex: 1,
-    backgroundColor: '#0D140F',
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    paddingHorizontal: 20,
-    gap: 14,
   },
   subModalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
+    gap: 12,
+    width: '100%',
+  },
+  subModalHeaderTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
   },
   subModalTitle: {
     fontFamily: Fonts.regular,
-    fontSize: 18,
-    fontWeight: '600',
+    fontSize: 20,
+    fontWeight: '400',
     color: '#FFFFFF',
+    letterSpacing: -0.2,
   },
   subModalSubtitle: {
     fontFamily: Fonts.light,
-    fontSize: 12,
+    fontSize: 13,
+    fontWeight: '300',
     color: 'rgba(255, 255, 255, 0.65)',
-    marginTop: 2,
+    lineHeight: 18,
   },
   subModalCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255, 255, 255, 0.09)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   searchBarBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
   },
   searchBarInput: {
     flex: 1,
+    minWidth: 0,
     fontFamily: Fonts.regular,
-    fontSize: 13,
+    fontSize: 14,
+    fontWeight: '400',
     color: '#FFFFFF',
   },
   speciesListScroll: {
     flex: 1,
   },
+  speciesListContent: {
+    gap: 10,
+    paddingBottom: 28,
+  },
   speciesItemRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
-    borderRadius: 16,
-    padding: 10,
-    marginBottom: 8,
+    gap: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.045)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.07)',
+    borderRadius: 18,
+    padding: 13,
   },
   speciesItemThumb: {
-    width: 50,
-    height: 50,
-    borderRadius: 12,
+    width: 54,
+    height: 54,
+    borderRadius: 14,
     backgroundColor: '#1E293B',
+    flexShrink: 0,
   },
   speciesItemInfoCol: {
     flex: 1,
+    minWidth: 0,
+    gap: 2,
   },
   speciesItemCommon: {
     fontFamily: Fonts.regular,
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 14.5,
+    fontWeight: '400',
     color: '#FFFFFF',
   },
   speciesItemScientific: {
     fontFamily: Fonts.light,
-    fontSize: 11.5,
+    fontSize: 12,
+    fontWeight: '300',
     color: 'rgba(255, 255, 255, 0.7)',
     fontStyle: 'italic',
   },
   speciesItemTrait: {
     fontFamily: Fonts.light,
-    fontSize: 11,
-    color: 'rgba(255, 255, 255, 0.5)',
+    fontSize: 11.5,
+    fontWeight: '300',
+    color: 'rgba(255, 255, 255, 0.52)',
     marginTop: 2,
   },
-  // PHOTO ACTION SHEET
+  // PHOTO & DATE ACTION SHEET
   photoActionCard: {
-    backgroundColor: '#141D16',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 20,
-    paddingTop: 18,
-    gap: 12,
+    backgroundColor: '#131C15',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 22,
+    paddingTop: 22,
+    gap: 14,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.12)',
   },
+  datePickCardMax: {
+    maxHeight: '78%',
+  },
+  dateOptionsScrollContent: {
+    gap: 10,
+    paddingVertical: 4,
+  },
   photoActionTitle: {
     fontFamily: Fonts.regular,
-    fontSize: 16,
-    fontWeight: '600',
+    fontSize: 17,
+    fontWeight: '400',
     color: '#FFFFFF',
+    lineHeight: 23,
   },
   photoActionSub: {
     fontFamily: Fonts.light,
-    fontSize: 12,
+    fontSize: 13,
+    fontWeight: '300',
     color: 'rgba(255, 255, 255, 0.65)',
-    marginBottom: 6,
+    marginBottom: 4,
+    lineHeight: 19,
   },
   photoOptionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    borderRadius: 16,
-    padding: 14,
+    gap: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.055)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderRadius: 18,
+    padding: 16,
   },
   photoOptionTexts: {
     flex: 1,
+    minWidth: 0,
+    gap: 3,
   },
   photoOptionLabel: {
     fontFamily: Fonts.regular,
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 14,
+    fontWeight: '400',
     color: '#FFFFFF',
   },
   photoOptionDesc: {
     fontFamily: Fonts.light,
-    fontSize: 11,
-    color: 'rgba(255, 255, 255, 0.55)',
-    marginTop: 2,
+    fontSize: 12,
+    fontWeight: '300',
+    color: 'rgba(255, 255, 255, 0.58)',
+    lineHeight: 17,
   },
   cancelPhotoBtn: {
-    paddingVertical: 12,
+    paddingVertical: 14,
     alignItems: 'center',
     marginTop: 4,
   },
   cancelPhotoText: {
     fontFamily: Fonts.regular,
-    fontSize: 13,
-    color: 'rgba(255, 255, 255, 0.7)',
+    fontSize: 14,
+    fontWeight: '400',
+    color: 'rgba(255, 255, 255, 0.72)',
   },
   dateOptionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
-    borderRadius: 14,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderRadius: 16,
+    paddingVertical: 14,
+    paddingHorizontal: 18,
   },
   dateOptionLabel: {
     fontFamily: Fonts.regular,
-    fontSize: 13,
+    fontSize: 14,
+    fontWeight: '400',
     color: '#FFFFFF',
   },
   // REPOT
+  repotScrollContent: {
+    paddingBottom: 32,
+  },
   formSectionLabel: {
     fontFamily: Fonts.regular,
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 12.5,
+    fontWeight: '400',
     color: '#E6E8C4',
-    marginBottom: 10,
+    marginBottom: 12,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
   },
   potChipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: 10,
   },
   potChip: {
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 14,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 16,
     backgroundColor: 'rgba(255, 255, 255, 0.06)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
+    borderColor: 'rgba(255, 255, 255, 0.12)',
   },
   potChipActive: {
     backgroundColor: '#E6E8C4',
@@ -2882,43 +2956,52 @@ const styles = StyleSheet.create({
   },
   potChipText: {
     fontFamily: Fonts.regular,
-    fontSize: 12,
+    fontSize: 13,
+    fontWeight: '400',
     color: '#E6E8C4',
   },
   potChipTextActive: {
     color: '#0B130E',
-    fontWeight: '600',
+    fontWeight: '400',
   },
   substrateOptionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
-    borderRadius: 14,
-    padding: 12,
-    marginBottom: 8,
+    gap: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderRadius: 16,
+    padding: 15,
+    marginBottom: 10,
   },
   substrateOptionText: {
+    flex: 1,
+    minWidth: 0,
     fontFamily: Fonts.regular,
-    fontSize: 12.5,
+    fontSize: 13.5,
+    fontWeight: '400',
     color: '#FFFFFF',
+    lineHeight: 19,
   },
   colmenaShieldBanner: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    alignItems: 'flex-start',
+    gap: 10,
     backgroundColor: 'rgba(134, 239, 172, 0.12)',
     borderWidth: 1,
     borderColor: 'rgba(134, 239, 172, 0.34)',
-    paddingVertical: 9,
-    paddingHorizontal: 12,
-    borderRadius: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 16,
   },
   colmenaShieldBannerText: {
     flex: 1,
+    minWidth: 0,
     fontFamily: Fonts.light,
-    fontSize: 12,
+    fontSize: 12.5,
+    fontWeight: '300',
     color: '#E6E8C4',
-    lineHeight: 16,
+    lineHeight: 18,
   },
 });
