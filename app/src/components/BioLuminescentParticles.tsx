@@ -43,9 +43,123 @@ interface BioLuminescentParticlesProps {
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
-// 13 x 15 = 195 partículas individuales de 1px (Óptima densidad botánica y 0% lag en JS)
-const GRID_COLS = 13;
-const GRID_ROWS = 15;
+// 18 x 20 = 360 partículas individuales nítidas (100% compatibles con RN 0.88 Fabric / New Architecture)
+const GRID_COLS = 18;
+const GRID_ROWS = 20;
+
+interface ParticleFramePaths {
+  dormant: string;
+  cobalt: string;
+  electricBlue: string;
+  cyan: string;
+  turquoise: string;
+  mintCore: string;
+}
+
+function buildParticleFramePaths(
+  particles: IndividualParticleSeed[],
+  breathTime: number,
+  waveTime: number,
+  voiceBlend: number,
+  thinkingBlend: number,
+  pulseBoost: number,
+  centerX: number,
+  centerY: number,
+  height: number
+): ParticleFramePaths {
+  const hasVoiceOrThink = voiceBlend > 0.002 || thinkingBlend > 0.002;
+  const activeBlend = hasVoiceOrThink ? Math.min(1, voiceBlend + thinkingBlend * 0.45) : 0;
+  const mountainBreathMod = hasVoiceOrThink ? 0.65 + 0.35 * Math.sin(breathTime * 1.8) : 1;
+
+  let dormantPath = '';
+  let cobaltPath = '';
+  let electricBluePath = '';
+  let cyanPath = '';
+  let turquoisePath = '';
+  let mintCorePath = '';
+
+  const len = particles.length;
+  for (let i = 0; i < len; i++) {
+    const p = particles[i];
+
+    const breathWave = Math.sin(
+      breathTime * p.speedFactor - p.radialDist * 1.65 + p.phaseA * 0.45
+    );
+    const breathRadiusPx = (7.5 + pulseBoost * 10) * p.ampFactor * breathWave;
+
+    const waveX =
+      Math.sin(p.ny * 3.1 + p.nx * 1.8 - waveTime * p.speedFactor + p.phaseB) *
+        (8.5 * p.ampFactor) +
+      Math.cos(p.nx * 2.7 - p.ny * 2.4 + breathTime * 0.9 + p.phaseC) * 4.5;
+
+    const waveY =
+      Math.sin(p.nx * 3.4 + p.ny * 2.2 - waveTime * p.speedFactor + p.phaseA * 0.6) *
+        (13.5 * p.ampFactor) +
+      Math.cos(p.nx * 2.1 - p.ny * 2.9 + waveTime * 0.75 + p.phaseB * 0.5) *
+        (7.0 * p.ampFactor);
+
+    let finalX = p.baseX + p.radialDirX * breathRadiusPx + waveX;
+    let finalY = p.baseY + p.radialDirY * breathRadiusPx + waveY;
+
+    if (hasVoiceOrThink) {
+      const voiceX =
+        centerX +
+        (p.baseX - centerX) * (0.78 + 0.16 * p.mountainBell) +
+        Math.sin(waveTime * 1.6 + p.phaseA) * 5.5 * p.ampFactor;
+
+      const mountainCrestLift = -54 * p.mountainBell - 18 * p.secondaryBell;
+      const mountainTravelingWave =
+        (10 + 42 * p.mountainBell + 16 * p.secondaryBell) *
+        Math.sin(p.nx * 4.6 - waveTime * 2.1 + p.ny * 0.9 + p.phaseA * 0.35);
+      const mountainHarmonicRipple =
+        (6 + 18 * p.mountainBell) *
+        Math.cos(p.nx * 7.2 + waveTime * 1.55 + p.phaseB * 0.4);
+
+      const concentratedSpreadY =
+        p.ny * (height * (0.045 + 0.065 * p.mountainBell)) * p.ampFactor;
+
+      const voiceY =
+        centerY +
+        concentratedSpreadY +
+        mountainCrestLift * mountainBreathMod +
+        mountainTravelingWave +
+        mountainHarmonicRipple;
+
+      finalX = finalX + (voiceX - finalX) * activeBlend;
+      finalY = finalY + (voiceY - finalY) * activeBlend;
+    }
+
+    // Círculo relleno real (nunca recortado por CoreGraphics/Metal en iOS Fabric)
+    const r = p.colorTier >= 4 ? 1.35 : p.colorTier >= 2 ? 1.15 : 0.95;
+    const d = r * 2;
+    const cx = (finalX - r).toFixed(1);
+    const cy = finalY.toFixed(1);
+    const sub = `M${cx},${cy}a${r},${r} 0 1,0 ${d},0a${r},${r} 0 1,0 -${d},0`;
+
+    if (p.colorTier === 5) {
+      mintCorePath += sub;
+    } else if (p.colorTier === 4) {
+      turquoisePath += sub;
+    } else if (p.colorTier === 3) {
+      cyanPath += sub;
+    } else if (p.colorTier === 2) {
+      electricBluePath += sub;
+    } else if (p.colorTier === 1) {
+      cobaltPath += sub;
+    } else {
+      dormantPath += sub;
+    }
+  }
+
+  return {
+    dormant: dormantPath,
+    cobalt: cobaltPath,
+    electricBlue: electricBluePath,
+    cyan: cyanPath,
+    turquoise: turquoisePath,
+    mintCore: mintCorePath,
+  };
+}
 
 const SILKY_EASE_OUT = Easing.bezier(0.22, 1, 0.36, 1);
 
@@ -167,23 +281,6 @@ export const BioLuminescentParticles: React.FC<BioLuminescentParticlesProps> = R
     return list;
   }, [width, height, centerX, centerY]);
 
-  // Referencias directas a los nodos SVG <Path> para actualizar sin re-renderizar React
-  const dormantPathRef = useRef<any>(null);
-  const cobaltPathRef = useRef<any>(null);
-  const electricBluePathRef = useRef<any>(null);
-  const cyanPathRef = useRef<any>(null);
-  const turquoisePathRef = useRef<any>(null);
-  const mintCorePathRef = useRef<any>(null);
-
-  const lastPathsRef = useRef({
-    dormant: '',
-    cobalt: '',
-    electricBlue: '',
-    cyan: '',
-    turquoise: '',
-    mintCore: '',
-  });
-
   const stateRef = useRef({
     state,
     voiceLevel,
@@ -210,27 +307,51 @@ export const BioLuminescentParticles: React.FC<BioLuminescentParticlesProps> = R
     thinkingBlend: 0,
   });
 
-  // Cálculo de un fotograma y envío directo por setNativeProps (optimizado a 30fps para liberar el hilo JS)
+  // Estado reactivo aislado únicamente a los 6 <Path> SVG (100% compatible con RN 0.88 Fabric)
+  // Se calcula el fotograma 0 de forma síncrona para que las 360 partículas sean visibles al instante
+  const [framePaths, setFramePaths] = useState<ParticleFramePaths>(() =>
+    buildParticleFramePaths(particles, 0, 0, 0, 0, 0, centerX, centerY, height)
+  );
+
+  // Recalcular geometría base si cambian dimensiones del lienzo
   useEffect(() => {
+    const ps = phaseStateRef.current;
+    setFramePaths(
+      buildParticleFramePaths(
+        particles,
+        ps.breathTime,
+        ps.waveTime,
+        ps.voiceBlend,
+        ps.thinkingBlend,
+        pulseBoostRef.current,
+        centerX,
+        centerY,
+        height
+      )
+    );
+  }, [particles, centerX, centerY, height]);
+
+  // Loop suave a ~28fps (pausado automáticamente al escribir con teclado o fuera de la pestaña)
+  useEffect(() => {
+    if (!isFocused || !isActive || isTypingMode || isReducedMotion) {
+      return;
+    }
+
     let rafId: number | null = null;
     let lastTime = Date.now();
     let lastFrameTimestamp = 0;
-    const FRAME_BUDGET_MS = 32; // ~30fps sereno y 90% libre de CPU
+    const FRAME_BUDGET_MS = 36;
 
-    const computeAndApplyFrame = () => {
+    const tick = () => {
       const now = Date.now();
       const current = stateRef.current;
 
-      // Si la pestaña no está enfocada ni activa, no procesar cálculo
-      if (!current.isFocused || !current.isActive) {
+      if (!current.isFocused || !current.isActive || current.isTypingMode) {
         return;
       }
 
-      // Control de tasa de refresco para no saturar ProMotion 120Hz
       if (now - lastFrameTimestamp < FRAME_BUDGET_MS) {
-        if (!isReducedMotion) {
-          rafId = requestAnimationFrame(computeAndApplyFrame);
-        }
+        rafId = requestAnimationFrame(tick);
         return;
       }
       lastFrameTimestamp = now;
@@ -257,122 +378,24 @@ export const BioLuminescentParticles: React.FC<BioLuminescentParticlesProps> = R
       ps.breathTime += dt * 0.72;
       ps.waveTime += dt * 1.15 * activeSpeedBoost;
 
-      const breathTime = ps.breathTime;
-      const waveTime = ps.waveTime;
-      const voiceBlend = ps.voiceBlend;
-      const thinkingBlend = ps.thinkingBlend;
-      const hasVoiceOrThink = voiceBlend > 0.002 || thinkingBlend > 0.002;
-      const activeBlend = hasVoiceOrThink ? Math.min(1, voiceBlend + thinkingBlend * 0.45) : 0;
-      const mountainBreathMod = hasVoiceOrThink ? 0.65 + 0.35 * Math.sin(breathTime * 1.8) : 1;
+      setFramePaths(
+        buildParticleFramePaths(
+          particles,
+          ps.breathTime,
+          ps.waveTime,
+          ps.voiceBlend,
+          ps.thinkingBlend,
+          pulseBoostRef.current,
+          centerX,
+          centerY,
+          height
+        )
+      );
 
-      let dormantPath = '';
-      let cobaltPath = '';
-      let electricBluePath = '';
-      let cyanPath = '';
-      let turquoisePath = '';
-      let mintCorePath = '';
-
-      const len = particles.length;
-      for (let i = 0; i < len; i++) {
-        const p = particles[i];
-
-        const breathWave = Math.sin(
-          breathTime * p.speedFactor - p.radialDist * 1.65 + p.phaseA * 0.45
-        );
-        const breathRadiusPx = (7.5 + pulseBoostRef.current * 10) * p.ampFactor * breathWave;
-
-        const waveX =
-          Math.sin(p.ny * 3.1 + p.nx * 1.8 - waveTime * p.speedFactor + p.phaseB) *
-            (8.5 * p.ampFactor) +
-          Math.cos(p.nx * 2.7 - p.ny * 2.4 + breathTime * 0.9 + p.phaseC) * 4.5;
-
-        const waveY =
-          Math.sin(p.nx * 3.4 + p.ny * 2.2 - waveTime * p.speedFactor + p.phaseA * 0.6) *
-            (13.5 * p.ampFactor) +
-          Math.cos(p.nx * 2.1 - p.ny * 2.9 + waveTime * 0.75 + p.phaseB * 0.5) *
-            (7.0 * p.ampFactor);
-
-        let finalX = p.baseX + p.radialDirX * breathRadiusPx + waveX;
-        let finalY = p.baseY + p.radialDirY * breathRadiusPx + waveY;
-
-        if (hasVoiceOrThink) {
-          const voiceX =
-            centerX +
-            (p.baseX - centerX) * (0.78 + 0.16 * p.mountainBell) +
-            Math.sin(waveTime * 1.6 + p.phaseA) * 5.5 * p.ampFactor;
-
-          const mountainCrestLift = -54 * p.mountainBell - 18 * p.secondaryBell;
-          const mountainTravelingWave =
-            (10 + 42 * p.mountainBell + 16 * p.secondaryBell) *
-            Math.sin(p.nx * 4.6 - waveTime * 2.1 + p.ny * 0.9 + p.phaseA * 0.35);
-          const mountainHarmonicRipple =
-            (6 + 18 * p.mountainBell) *
-            Math.cos(p.nx * 7.2 + waveTime * 1.55 + p.phaseB * 0.4);
-
-          const concentratedSpreadY =
-            p.ny * (height * (0.045 + 0.065 * p.mountainBell)) * p.ampFactor;
-
-          const voiceY =
-            centerY +
-            concentratedSpreadY +
-            mountainCrestLift * mountainBreathMod +
-            mountainTravelingWave +
-            mountainHarmonicRipple;
-
-          finalX = finalX + (voiceX - finalX) * activeBlend;
-          finalY = finalY + (voiceY - finalY) * activeBlend;
-        }
-
-        // Punto circular exacto de 1px con round cap (10x más rápido en CoreGraphics que doble arco bezier)
-        const xStr = ((finalX * 10) | 0) * 0.1;
-        const yStr = ((finalY * 10) | 0) * 0.1;
-        const sub = `M${xStr.toFixed(1)},${yStr.toFixed(1)}h0.01`;
-
-        if (p.colorTier === 5) {
-          mintCorePath += sub;
-        } else if (p.colorTier === 4) {
-          turquoisePath += sub;
-        } else if (p.colorTier === 3) {
-          cyanPath += sub;
-        } else if (p.colorTier === 2) {
-          electricBluePath += sub;
-        } else if (p.colorTier === 1) {
-          cobaltPath += sub;
-        } else {
-          dormantPath += sub;
-        }
-      }
-
-      lastPathsRef.current = {
-        dormant: dormantPath,
-        cobalt: cobaltPath,
-        electricBlue: electricBluePath,
-        cyan: cyanPath,
-        turquoise: turquoisePath,
-        mintCore: mintCorePath,
-      };
-
-      dormantPathRef.current?.setNativeProps({ d: dormantPath });
-      cobaltPathRef.current?.setNativeProps({ d: cobaltPath });
-      electricBluePathRef.current?.setNativeProps({ d: electricBluePath });
-      cyanPathRef.current?.setNativeProps({ d: cyanPath });
-      turquoisePathRef.current?.setNativeProps({ d: turquoisePath });
-      mintCorePathRef.current?.setNativeProps({ d: mintCorePath });
-
-      // Si el teclado está desplegado (isTypingMode), mantenemos el último frame estático
-      // para liberar el 100% del puente nativo a 120Hz durante la escritura en teclado
-      if (
-        current.isFocused &&
-        current.isActive &&
-        !current.isTypingMode &&
-        !isReducedMotion
-      ) {
-        rafId = requestAnimationFrame(computeAndApplyFrame);
-      }
+      rafId = requestAnimationFrame(tick);
     };
 
-    // Dibujar al menos 1 frame inicial y solo mantener el loop activo cuando la pestaña está enfocada y sin teclado activo
-    rafId = requestAnimationFrame(computeAndApplyFrame);
+    rafId = requestAnimationFrame(tick);
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
     };
@@ -458,14 +481,14 @@ export const BioLuminescentParticles: React.FC<BioLuminescentParticlesProps> = R
           fill="url(#mountainWaveGlow)"
         />
 
-        {/* Núcleo nítido de cada partícula: preserva la última geometría calculada en caso de re-render */}
-        <G fill="none" strokeLinecap="round" strokeWidth={isInteractingOrTyping ? 1.32 : 1.18}>
-          <Path ref={dormantPathRef} d={lastPathsRef.current.dormant} stroke="#94A3B8" strokeOpacity={isInteractingOrTyping ? 0.46 : 0.36} />
-          <Path ref={cobaltPathRef} d={lastPathsRef.current.cobalt} stroke="#2563EB" strokeOpacity={isInteractingOrTyping ? 0.76 : 0.68} />
-          <Path ref={electricBluePathRef} d={lastPathsRef.current.electricBlue} stroke="#0284C7" strokeOpacity={isInteractingOrTyping ? 0.88 : 0.82} />
-          <Path ref={cyanPathRef} d={lastPathsRef.current.cyan} stroke="#06B6D4" strokeOpacity={isInteractingOrTyping ? 0.96 : 0.92} />
-          <Path ref={turquoisePathRef} d={lastPathsRef.current.turquoise} stroke="#2DD4BF" strokeOpacity={1.0} />
-          <Path ref={mintCorePathRef} d={lastPathsRef.current.mintCore} stroke="#86EFAC" strokeOpacity={1.0} />
+        {/* Núcleo nítido y luminoso de cada partícula (círculos rellenos reales compatibles con Fabric iOS) */}
+        <G stroke="none">
+          <Path d={framePaths.dormant} fill="#94A3B8" fillOpacity={isInteractingOrTyping ? 0.50 : 0.42} />
+          <Path d={framePaths.cobalt} fill="#2563EB" fillOpacity={isInteractingOrTyping ? 0.80 : 0.72} />
+          <Path d={framePaths.electricBlue} fill="#0284C7" fillOpacity={isInteractingOrTyping ? 0.90 : 0.85} />
+          <Path d={framePaths.cyan} fill="#06B6D4" fillOpacity={isInteractingOrTyping ? 0.96 : 0.94} />
+          <Path d={framePaths.turquoise} fill="#2DD4BF" fillOpacity={1.0} />
+          <Path d={framePaths.mintCore} fill="#86EFAC" fillOpacity={1.0} />
         </G>
       </Svg>
     </View>

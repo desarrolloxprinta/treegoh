@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useEffect } from 'react';
 import { View, StyleSheet, useWindowDimensions, Animated } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { BlurView } from 'expo-blur';
 import Svg, { Line } from 'react-native-svg';
 import { CircadianPhaseId, CircadianThemeConfig, getCircadianTheme } from '../utils/circadianTheme';
 import { WeatherConditionType } from '../services/weatherService';
@@ -286,19 +287,29 @@ export const CircadianBackground: React.FC<CircadianBackgroundProps> = React.mem
         </Animated.View>
       )}
 
-      {/* 6. Difusión atmosférica GPU-friendly (sin BlurView full-screen que forzaba redraw 120Hz) */}
+      {/* 6. Desenfoque óptico Mesh Gradient real (activo en Santuario/Espacios/Guía; pausado al escribir en chat) */}
+      {!isPaused && (
+        <BlurView
+          intensity={58}
+          tint={theme.id === 'night' ? 'dark' : 'default'}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
+      )}
+
+      {/* 7. Velo atmosférico ligero para mantener el fondo mesh luminoso */}
       <LinearGradient
         colors={
           theme.id === 'night'
-            ? ['rgba(12, 16, 22, 0.24)', 'rgba(8, 12, 18, 0.16)', 'rgba(5, 8, 12, 0.34)']
-            : ['rgba(255, 255, 255, 0.08)', 'rgba(20, 20, 18, 0.06)', 'rgba(12, 12, 11, 0.22)']
+            ? ['rgba(0, 0, 0, 0.02)', 'rgba(0, 0, 0, 0.08)', 'rgba(0, 0, 0, 0.16)']
+            : ['rgba(0, 0, 0, 0.0)', 'rgba(0, 0, 0, 0.04)', 'rgba(0, 0, 0, 0.10)']
         }
-        locations={[0, 0.48, 1]}
+        locations={[0, 0.45, 1]}
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
       />
 
-      {/* 7. Velo sutil satinado para integrar el cristal de las tarjetas */}
+      {/* 8. Velo sutil satinado para integrar el cristal de las tarjetas */}
       <View pointerEvents="none" style={styles.softSheenVeil} />
 
       {/* Contenido en flujo */}
@@ -314,7 +325,7 @@ const styles = StyleSheet.create({
   },
   ambientFluid: {
     position: 'absolute',
-    opacity: 0.42,
+    opacity: 0.92,
   },
   softSheenVeil: {
     ...StyleSheet.absoluteFillObject,
