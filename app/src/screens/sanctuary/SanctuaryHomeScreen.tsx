@@ -37,6 +37,7 @@ import { BotanicalImage } from '../../components/BotanicalImage';
 import { AddPlantModal, EXPANDED_CURATED_SPECIES } from '../../components/AddPlantModal';
 import { BOTANICAL_DATABASE, ComprehensiveSpecies } from '../../constants/botanicalDatabase';
 import { SpeciesEncyclopediaDetailModal } from '../../components/SpeciesEncyclopediaDetailModal';
+import { EncyclopediaTab } from '../../components/EncyclopediaTab';
 import { SpaceDestinationPickerModal, PlantToPlaceTarget } from '../../components/SpaceDestinationPickerModal';
 
 import { searchBotanicalWithTypesense, searchBotanicalSync } from '../../services/typesenseService';
@@ -4381,249 +4382,34 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
   );
 
   // ============================================================================
-  // PÁGINA 3: BIBLIA BOTÁNICA (CATÁLOGO DE ESPECIES & CUIDADOS CON TYPESENSE)
+  // PÁGINA 3: ENCICLOPEDIA BOTÁNICA (VIRTUALIZADA EN COMPONENTE MODULAR INDEPENDIENTE)
   // ============================================================================
-  const { typesenseResult, filteredEncyclopediaSpecies } = useMemo(() => {
-    const res = searchBotanicalSync(bibliaSearchQuery, {
-      category: bibliaActiveCategory,
-      typoTolerance: true,
-    });
-    const list = (res?.hits || [])
-      .map(h => h?.document)
-      .filter((doc): doc is typeof BOTANICAL_DATABASE[number] => Boolean(doc && doc.commonName));
-    return { typesenseResult: res, filteredEncyclopediaSpecies: list };
-  }, [bibliaSearchQuery, bibliaActiveCategory]);
+  const handleSelectEncyclopediaSpecies = useCallback((sp: ComprehensiveSpecies) => {
+    setSelectedSpeciesForMonograph(sp);
+  }, []);
 
-  const renderBibliaBotanicaPage = () => {
-    try {
-      const filteredSpecies = filteredEncyclopediaSpecies;
-      const visibleSpecies = filteredSpecies.slice(0, bibliaDisplayLimit);
-
-      return (
-        <ScrollView
-          style={styles.screenRoot}
-          contentContainerStyle={[
-            styles.scrollContainer,
-            { paddingTop: safeTop + 8, paddingBottom: safeBottom + 88 },
-          ]}
-          showsVerticalScrollIndicator={false}
-        >
-          <View style={styles.tabSectionHeaderBlock}>
-            <Text style={styles.tabSectionTitle}>Enciclopedia Botánica</Text>
-            <Text style={styles.tabSectionSub}>
-              Monografías científicas, morfología e imágenes reales de especies vegetales validadas con ciencia abierta.
-            </Text>
-          </View>
-
-          {/* Banner de Repositorios Científicos Abiertos Conectados */}
-          <View style={styles.scientificRepoBannerCard}>
-            <GlassCardSheen />
-            <View style={styles.scientificRepoBannerTop}>
-              <TreegohIcon name="galeria_evolucion" size={16} color="#86EFAC" glow={false} />
-              <Text style={styles.scientificRepoBannerTitle}>Repositorios de Imágenes Reales & Ciencia</Text>
-            </View>
-            <Text style={styles.scientificRepoBannerSub}>
-              Fotografías taxonómicas, fenología y diagnóstico foliar de Wikimedia Commons, Pl@ntNet-300K, Ag Image Repository (AgIR / USDA ARS & NC State), PlantVillage y PhyloPic.
-            </Text>
-            <View style={styles.scientificRepoChipsRow}>
-              <View style={styles.repoMiniChip}>
-                <View style={styles.repoMiniChipDot} />
-                <Text style={styles.repoMiniChipText}>Wikimedia Commons</Text>
-              </View>
-              <View style={styles.repoMiniChip}>
-                <View style={styles.repoMiniChipDot} />
-                <Text style={styles.repoMiniChipText}>Pl@ntNet-300K</Text>
-              </View>
-              <View style={styles.repoMiniChip}>
-                <View style={styles.repoMiniChipDot} />
-                <Text style={styles.repoMiniChipText}>AgIR · USDA ARS</Text>
-              </View>
-              <View style={styles.repoMiniChip}>
-                <View style={styles.repoMiniChipDot} />
-                <Text style={styles.repoMiniChipText}>PlantVillage</Text>
-              </View>
-              <View style={styles.repoMiniChip}>
-                <View style={styles.repoMiniChipDot} />
-                <Text style={styles.repoMiniChipText}>PhyloPic</Text>
-              </View>
-            </View>
-          </View>
-
-          {/* Buscador interactivo */}
-          <View style={styles.bibliaSearchBox}>
-            <TreegohIcon name="busqueda_typesense" size={17} color="#FFFFFF" glow={false} />
-            <TextInput
-              style={styles.bibliaSearchInput}
-              placeholder="Buscar especie (ej: Monstera, Pothos, Calathea, Ficus)..."
-              placeholderTextColor="rgba(255, 255, 255, 0.42)"
-              value={bibliaSearchQuery}
-              onChangeText={setBibliaSearchQuery}
-              autoCorrect={false}
-            />
-            {bibliaSearchQuery.length > 0 && (
-              <TouchableOpacity onPress={() => setBibliaSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                <Text style={styles.clearSearchText}>✕</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          {/* Metadatos de motor Typesense */}
-          <View style={styles.typesenseMetaRow}>
-            <TreegohIcon name="busqueda_typesense" size={13} color="#86EFAC" glow={false} />
-            <Text style={styles.typesenseMetaText}>
-              Typesense: {filteredSpecies.length} {filteredSpecies.length === 1 ? 'especie' : 'especies'}
-              {bibliaSearchQuery.trim().length > 0 ? ` · ${typesenseResult?.search_time_ms ?? 0} ms (tolerancia a erratas activa)` : ' disponibles'}
-            </Text>
-          </View>
-
-          {/* Filtros de Categoría Taxonómicos y de Requerimientos */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.bibliaFiltersRow}>
-            {[
-              { id: 'todas', label: `Todas (${BOTANICAL_DATABASE.length})` },
-              { id: 'mascotas', label: 'Seguras Mascotas (ASPCA)' },
-              { id: 'tropical', label: 'Tropicales & Aráceas' },
-              { id: 'suculenta', label: 'Suculentas & Cactus' },
-              { id: 'helecho', label: 'Helechos & Calatheas' },
-              { id: 'flor', label: 'Flores & Orquídeas' },
-              { id: 'palmera', label: 'Palmeras' },
-              { id: 'trepadora', label: 'Trepadoras & Potos' },
-              { id: 'baja_luz', label: 'Baja Luz (<800 lx)' },
-              { id: 'indirecta', label: 'Luz Indirecta' },
-              { id: 'faciles', label: 'Riego Espaciado' },
-              { id: 'principiantes', label: 'Principiantes' },
-            ].map(cat => {
-              const isSelected = bibliaActiveCategory === cat.id;
-              return (
-                <TouchableOpacity
-                  key={cat.id}
-                  style={[styles.bibliaFilterChip, isSelected && styles.bibliaFilterChipActive]}
-                  onPress={() => {
-                    triggerHaptic();
-                    setBibliaActiveCategory(cat.id);
-                  }}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[styles.bibliaFilterChipText, isSelected && styles.bibliaFilterChipTextActive]}>
-                    {cat.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-
-          {/* Grid de Especies Interactivas con Monografías y Fotografía Real */}
-          <View style={styles.bibliaSpeciesGrid}>
-            {visibleSpecies.map((sp, idx) => {
-              const minL = Number(sp?.minLux) || 800;
-              const maxL = Number(sp?.maxLux) || 2500;
-              return (
-                <TouchableOpacity
-                  key={`biblia_${sp?.id || idx}_${idx}`}
-                  style={styles.bibliaSpeciesCard}
-                  onPress={() => {
-                    triggerHaptic();
-                    setSelectedSpeciesForMonograph(sp);
-                  }}
-                  activeOpacity={0.88}
-                >
-                  <GlassCardSheen />
-                  <BotanicalImage
-                    uri={sp?.imageUrl}
-                    scientificName={sp?.scientificName}
-                    commonName={sp?.commonName || 'Especie'}
-                    showRepositoryBadge={true}
-                    style={styles.bibliaSpeciesThumb}
-                  />
-                  <View style={styles.bibliaSpeciesInfoCol}>
-                    <View style={styles.bibliaSpeciesTopRow}>
-                      <Text style={styles.bibliaSpeciesCommon} numberOfLines={1}>
-                        {sp?.commonName || 'Especie'}
-                      </Text>
-                      {sp?.isPetSafe ? (
-                        <View style={styles.petFriendlyBadge}>
-                          <Text style={styles.petFriendlyBadgeText}>ASPCA</Text>
-                        </View>
-                      ) : (
-                        <View style={styles.petWarningBadge}>
-                          <Text style={styles.petWarningBadgeText}>Tóxica</Text>
-                        </View>
-                      )}
-                    </View>
-
-                    <Text style={styles.bibliaSpeciesScientific} numberOfLines={1}>
-                      {sp?.scientificName || ''} {sp?.family ? `· ${sp.family}` : ''}
-                    </Text>
-                    <Text style={styles.bibliaSpeciesTrait} numberOfLines={2}>
-                      {sp?.trait || ''}
-                    </Text>
-
-                    <View style={styles.bibliaSpeciesFooterRow}>
-                      <View style={styles.bibliaLuxPill}>
-                        <TreegohIcon name="sensor_lux" size={12} color="#FFFFFF" glow={false} />
-                        <Text style={styles.bibliaLuxText}>
-                          {minL.toLocaleString()}–{maxL.toLocaleString()} lx
-                        </Text>
-                      </View>
-
-                      <View style={styles.bibliaExplorePill}>
-                        <TreegohIcon name="biblia_plantas" size={11} color="#A7F3D0" glow={false} />
-                        <Text style={styles.bibliaExplorePillText}>Monografía</Text>
-                      </View>
-
-                      <TouchableOpacity
-                        style={styles.bibliaAddPillBtn}
-                        onPress={e => {
-                          e.stopPropagation?.();
-                          handleOpenSpacePickerForSpecies(sp, false);
-                        }}
-                        activeOpacity={0.85}
-                      >
-                        <TreegohIcon name="mas" size={11} color="#2C2A28" glow={false} />
-                        <Text style={styles.bibliaAddPillBtnText}>Añadir</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          {/* Botón para cargar más especies si hay más disponibles */}
-          {filteredSpecies.length > bibliaDisplayLimit && (
-            <TouchableOpacity
-              style={styles.loadMoreSpeciesBtn}
-              onPress={() => {
-                triggerHaptic();
-                setBibliaDisplayLimit(prev => prev + 25);
-              }}
-              activeOpacity={0.82}
-            >
-              <GlassCardSheen />
-              <TreegohIcon name="mas" size={14} color="#FFFFFF" glow={false} />
-              <Text style={styles.loadMoreSpeciesBtnText}>
-                Cargar más especies ({visibleSpecies.length} de {filteredSpecies.length})
-              </Text>
-            </TouchableOpacity>
-          )}
-        </ScrollView>
-      );
-    } catch (_err) {
-      return (
-        <View style={[styles.screenRoot, { paddingTop: safeTop + 40, alignItems: 'center', paddingHorizontal: 24 }]}>
-          <Text style={styles.tabSectionTitle}>Enciclopedia Botánica</Text>
-          <Text style={[styles.tabSectionSub, { marginTop: 12, textAlign: 'center' }]}>
-            Sincronizando enciclopedia botánica con Typesense...
-          </Text>
-          <TouchableOpacity
-            style={[styles.loadMoreSpeciesBtn, { marginTop: 24 }]}
-            onPress={() => setBibliaSearchQuery('')}
-          >
-            <Text style={styles.loadMoreSpeciesBtnText}>Restablecer búsqueda</Text>
-          </TouchableOpacity>
-        </View>
-      );
-    }
-  };
+  const handleAddEncyclopediaSpecies = useCallback(
+    (sp: ComprehensiveSpecies) => {
+      const minL = Number(sp.minLux) || 800;
+      const maxL = Number(sp.maxLux) || 3500;
+      setPlantForSpacePlacement({
+        id: sp.id,
+        commonName: sp.commonName || 'Especie',
+        scientificName: sp.scientificName || 'Planta',
+        family: sp.family,
+        imageUrl: sp.imageUrl,
+        minLux: minL,
+        maxLux: maxL,
+        isPetSafe: Boolean(sp.isPetSafe),
+        wateringIntervalDays: sp.wateringIntervalDays || 7,
+        trait: sp.trait,
+      });
+      setRelocatingPlantId(null);
+      setPickerActionTitle('Ubicar en este espacio');
+      setIsSpacePickerOpen(true);
+    },
+    []
+  );
 
   // ============================================================================
   // PÁGINA 4: SANTUARIO ZEN (SOUNDSCAPES & RESPIRACIÓN CIRCADIANA)
@@ -4716,15 +4502,12 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
   );
 
   // Cache de páginas fuera del foco del chat para que al abrir el teclado o chatear en Tab 1
-  // jamás se reconstruya el árbol JSX de Tab 0 (Santuario), Tab 2 (Espacios) ni Tab 3 (Enciclopedia)
+  // jamás se reconstruya el árbol JSX de Tab 0 (Santuario) ni Tab 2 (Espacios)
   if (activeNavTab !== 1 || !cachedPagesRef.current.tab0) {
     cachedPagesRef.current.tab0 = renderSantuarioPage();
   }
   if (visitedTabs[2] && (activeNavTab !== 1 || !cachedPagesRef.current.tab2)) {
     cachedPagesRef.current.tab2 = renderMicroclimasPage();
-  }
-  if (visitedTabs[3] && (activeNavTab !== 1 || !cachedPagesRef.current.tab3)) {
-    cachedPagesRef.current.tab3 = renderBibliaBotanicaPage();
   }
 
   const isAnyModalOpen =
@@ -4785,7 +4568,17 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
           {visitedTabs[2] ? cachedPagesRef.current.tab2 : null}
         </Animated.View>
         <Animated.View style={getPageAnimatedStyle(3)}>
-          {visitedTabs[3] ? cachedPagesRef.current.tab3 : null}
+          {visitedTabs[3] ? (
+            <EncyclopediaTab
+              safeTop={safeTop}
+              safeBottom={safeBottom}
+              activeSpaceName={activeSpace?.name || 'Salón'}
+              activeSpaceLux={activeSpace?.estimatedLux || 3200}
+              hasPets={Boolean(onboardingData?.safetyFilter?.hasPets)}
+              onSelectSpecies={handleSelectEncyclopediaSpecies}
+              onAddSpecies={handleAddEncyclopediaSpecies}
+            />
+          ) : null}
         </Animated.View>
       </Animated.ScrollView>
 

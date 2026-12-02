@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { View, Image, StyleSheet, Text, ImageStyle, StyleProp, ViewStyle } from 'react-native';
+import React, { useState, useEffect, useMemo } from 'react';
+import { View, Image, StyleSheet, Text, ImageStyle, StyleProp, ViewStyle, Platform } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { TreegohIcon } from './TreegohIcon';
 import { Fonts } from '../constants/theme';
@@ -46,13 +46,21 @@ export const BotanicalImage: React.FC<BotanicalImageProps> = React.memo(({
 
   // Resolver de inmediato la imagen real verificada desde biblia.json (Wikimedia Commons)
   // reemplazando cualquier imagen genérica de Unsplash o Pexels
-  const syncResolved = isLocal
-    ? { primaryUrl: uri || '', backupUrl: uri || '', sourceLabel: 'Captura Propia' }
-    : getRealSpeciesImageSync(scientificName, commonName, uri, preferHighRes);
+  const syncResolved = useMemo(
+    () =>
+      isLocal
+        ? { primaryUrl: uri || '', backupUrl: uri || '', sourceLabel: 'Captura Propia' }
+        : getRealSpeciesImageSync(scientificName, commonName, uri, preferHighRes),
+    [isLocal, uri, scientificName, commonName, preferHighRes]
+  );
 
-  const initialUri = isLocal
-    ? uri || ''
-    : syncResolved.primaryUrl || (!isGenericStockImageUrl(uri) ? normalizeWikimediaUrl(uri, preferHighRes) : '');
+  const initialUri = useMemo(
+    () =>
+      isLocal
+        ? uri || ''
+        : syncResolved.primaryUrl || (!isGenericStockImageUrl(uri) ? normalizeWikimediaUrl(uri, preferHighRes) : ''),
+    [isLocal, uri, syncResolved.primaryUrl, preferHighRes]
+  );
 
   const [activeUri, setActiveUri] = useState<string>(initialUri);
   const [sourceLabel, setSourceLabel] = useState<string>(syncResolved.sourceLabel);
@@ -62,24 +70,17 @@ export const BotanicalImage: React.FC<BotanicalImageProps> = React.memo(({
   const [isLoaded, setIsLoaded] = useState<boolean>(false);
 
   useEffect(() => {
-    const nextIsLocal = isLocalUserUri(uri);
-    const nextSync = nextIsLocal
-      ? { primaryUrl: uri || '', backupUrl: uri || '', sourceLabel: 'Captura Propia' }
-      : getRealSpeciesImageSync(scientificName, commonName, uri, preferHighRes);
-
-    const nextInitial = nextIsLocal
-      ? uri || ''
-      : nextSync.primaryUrl || (!isGenericStockImageUrl(uri) ? normalizeWikimediaUrl(uri, preferHighRes) : '');
-
-    setActiveUri(nextInitial);
-    setSourceLabel(nextSync.sourceLabel);
-    setTriedBackup(false);
-    setTriedLiveApi(false);
-    setHasError(false);
-    setIsLoaded(false);
+    setSourceLabel(syncResolved.sourceLabel);
+    if (initialUri !== activeUri) {
+      setActiveUri(initialUri);
+      setTriedBackup(false);
+      setTriedLiveApi(false);
+      setHasError(false);
+      setIsLoaded(false);
+    }
 
     // Si no había URL síncrona disponible, consultar en vivo Pl@ntNet/iNat + Wikimedia API
-    if (!nextInitial && (scientificName || commonName)) {
+    if (!initialUri && (scientificName || commonName)) {
       let cancelled = false;
       resolveLiveBotanicalPhotoAsync(scientificName, commonName).then(liveUrl => {
         if (!cancelled && liveUrl) {
@@ -92,7 +93,7 @@ export const BotanicalImage: React.FC<BotanicalImageProps> = React.memo(({
         cancelled = true;
       };
     }
-  }, [uri, scientificName, commonName, preferHighRes]);
+  }, [initialUri, syncResolved.sourceLabel, scientificName, commonName]);
 
   const handleImageError = () => {
     // 1. Intentar URL secundaria de Wikimedia si existe y es distinta
@@ -155,12 +156,14 @@ export const BotanicalImage: React.FC<BotanicalImageProps> = React.memo(({
               : {
                   uri: activeUri,
                   headers: BOTANICAL_IMAGE_HEADERS,
+                  ...(Platform.OS === 'ios' ? { cache: 'force-cache' as const } : {}),
                 }
           }
           style={[style, !isLoaded && styles.hiddenWhileLoading]}
           onLoad={() => setIsLoaded(true)}
           onError={handleImageError}
           resizeMode="cover"
+          fadeDuration={150}
         />
       )}
 

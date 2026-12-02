@@ -145,7 +145,8 @@ export const SpeciesEncyclopediaDetailModal: React.FC<SpeciesEncyclopediaDetailM
     <Modal
       visible={isVisible}
       animationType="slide"
-      transparent={true}
+      presentationStyle="fullScreen"
+      transparent={false}
       onRequestClose={onClose}
     >
       {species ? (
@@ -156,23 +157,26 @@ export const SpeciesEncyclopediaDetailModal: React.FC<SpeciesEncyclopediaDetailM
             { paddingTop: safeTop + 6, paddingBottom: safeBottom + 12 },
           ]}
         >
-          {/* BARRA SUPERIOR DE NAVEGACIÓN DE LA MONOGRAFÍA */}
+          {/* BARRA SUPERIOR DEDICADA DE NAVEGACIÓN DE LA MONOGRAFÍA */}
           <View style={styles.topHeaderBar}>
-            <View style={styles.topHeaderTagPill}>
-              <TreegohIcon name="biblia_plantas" size={14} color="#86EFAC" glow={false} />
-              <Text style={styles.topHeaderTagText}>Monografía Botánica Científica</Text>
-            </View>
-
             <TouchableOpacity
-              style={styles.closeCircleBtn}
+              style={styles.navBackBtn}
               onPress={() => {
                 triggerHaptic();
                 onClose();
               }}
               activeOpacity={0.75}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             >
               <TreegohIcon name="flecha_volver" size={16} color="#FFFFFF" glow={false} />
+              <Text style={styles.navBackText}>Volver</Text>
             </TouchableOpacity>
+
+            <Text style={styles.topHeaderTagText} numberOfLines={1} ellipsizeMode="tail">
+              Monografía
+            </Text>
+
+            <View style={styles.navRightSpacer} />
           </View>
 
           <ScrollView
@@ -1152,52 +1156,61 @@ export const SpeciesEncyclopediaDetailModal: React.FC<SpeciesEncyclopediaDetailM
 const styles = StyleSheet.create({
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(4, 7, 12, 0.88)',
+    backgroundColor: '#0B120E',
   },
   sheetRoot: {
     flex: 1,
-    paddingHorizontal: 16,
+    paddingHorizontal: 20,
   },
   topHeaderBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    gap: 10,
+    paddingBottom: 14,
+    marginBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.07)',
   },
-  topHeaderTagPill: {
+  navBackBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
     paddingHorizontal: 13,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.09)',
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    flexShrink: 0,
+  },
+  navBackText: {
+    fontFamily: Fonts.regular,
+    fontSize: 13.5,
+    fontWeight: '400',
+    color: '#FFFFFF',
   },
   topHeaderTagText: {
-    fontFamily: Fonts.regular,
-    fontSize: 12,
-    fontWeight: '400',
-    color: 'rgba(255, 255, 255, 0.92)',
-    letterSpacing: 0.2,
+    flex: 1,
+    minWidth: 0,
+    textAlign: 'center',
+    fontFamily: Fonts.light,
+    fontSize: 13.5,
+    fontWeight: '300',
+    color: 'rgba(255, 255, 255, 0.65)',
+    letterSpacing: 0.3,
   },
-  closeCircleBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
-    alignItems: 'center',
-    justifyContent: 'center',
+  navRightSpacer: {
+    width: 78,
+    flexShrink: 0,
   },
   mainScroll: {
     flex: 1,
   },
   mainScrollContent: {
-    paddingBottom: 36,
-    gap: 14,
+    paddingTop: 10,
+    paddingBottom: 42,
+    gap: 18,
   },
   heroCardFrame: {
     width: '100%',
@@ -1206,7 +1219,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
+    borderColor: 'rgba(255, 255, 255, 0.16)',
     position: 'relative',
     justifyContent: 'flex-end',
   },
@@ -1219,6 +1232,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 14,
     left: 14,
+    maxWidth: '58%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -1234,8 +1248,10 @@ const styles = StyleSheet.create({
     height: 6,
     borderRadius: 3,
     backgroundColor: '#86EFAC',
+    flexShrink: 0,
   },
   repoTopLeftText: {
+    flexShrink: 1,
     fontFamily: Fonts.light,
     fontSize: 10.5,
     fontWeight: '300',
@@ -1246,6 +1262,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 14,
     right: 14,
+    maxWidth: '38%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
