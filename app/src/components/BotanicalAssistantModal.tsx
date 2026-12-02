@@ -230,7 +230,10 @@ export const BotanicalAssistantModal: React.FC<BotanicalAssistantModalProps> = (
         directAudioInput ? '' : queryText,
         modalHistoryRef.current,
         context,
-        directAudioInput ? { audioInput: directAudioInput } : undefined
+        {
+          isVoiceInteraction: true,
+          ...(directAudioInput ? { audioInput: directAudioInput } : {}),
+        }
       );
       modalHistoryRef.current = [
         ...modalHistoryRef.current.slice(-16),

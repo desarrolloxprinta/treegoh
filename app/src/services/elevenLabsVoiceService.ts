@@ -294,8 +294,9 @@ function playNativeAudioUri(
 }
 
 /**
- * Transforma el texto con formato Markdown en un guion hablado cálido, fluido y con entonación natural
- * leyendo ÍNTEGRAMENTE toda la respuesta de principio a fin sin omitir encabezados ni cortar párrafos.
+ * Transforma cualquier respuesta (incluso con Markdown o etiquetas) en prosa oral 100% natural,
+ * eliminando cadencias de lectura mecánica ("Aplicación: ... pausa ... Tratamiento: ...")
+ * y expandiendo unidades técnicas tal como las pronuncia un botánico humano en español.
  */
 function formatTextForExpressiveSpeech(rawText: string): string {
   if (!rawText) return '';
@@ -309,37 +310,96 @@ function formatTextForExpressiveSpeech(rawText: string): string {
 
   for (const line of lines) {
     if (line.startsWith('#')) {
-      const headerContent = line.replace(/^#+\s*/, '').replace(/[\*\_`]/g, '').trim();
+      const headerContent = line
+        .replace(/^#+\s*/, '')
+        .replace(/[\*\_`]/g, '')
+        .replace(/:\s*$/, '')
+        .trim();
       if (!headerContent) continue;
       if (/^(hola|bienvenid|buenos|buenas)/i.test(headerContent)) {
         spokenParts.push(/[!?…]$/.test(headerContent) ? headerContent : `¡${headerContent}!`);
       } else {
-        spokenParts.push(/[.!?…:]$/.test(headerContent) ? headerContent : `${headerContent}.`);
+        spokenParts.push(/[.!?…]$/.test(headerContent) ? headerContent : `${headerContent},`);
       }
       continue;
     }
 
     let cleaned = line
       .replace(/^>\s*/, '')
+      // Quitar viñetas y numeraciones rígidas ("1. ", "2) ", "• ")
       .replace(/^[•\-\*]\s*/, '')
-      // Si la viñeta empieza con "**Concepto**: explicación", suavizar los dos puntos en pausa natural
-      .replace(/^\*\*([^*]+)\*\*\s*:\s*/g, '$1: ')
+      .replace(/^\d+[.)]\s+/, '')
+      // Convertir etiquetas tipo "**Aplicación:** texto" o "Tratamiento: texto" en frase oral fluida con artículo natural
+      .replace(/^(?:\*\*([^*]{2,36})\*\*|([A-ZÁÉÍÓÚÑ][a-záéíóúñ\s]{2,28}))\s*:\s*/g, (_m, boldLabel?: string, plainLabel?: string) => {
+        const raw = (boldLabel || plainLabel || '').trim();
+        const key = raw.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const naturalOpeners: Record<string, string> = {
+          aplicacion: 'Para aplicarlo, ',
+          tratamiento: 'Respecto al tratamiento, ',
+          frecuencia: 'En cuanto a la frecuencia, ',
+          dosis: 'La dosis ideal es ',
+          preparacion: 'Para prepararlo, ',
+          seguimiento: 'Para el seguimiento, ',
+          riego: 'En cuanto al riego, ',
+          luz: 'Sobre la luz, ',
+          ubicacion: 'Sobre la ubicación, ',
+          temperatura: 'En temperatura, ',
+          humedad: 'En humedad, ',
+          consejo: 'Un consejo importante, ',
+          nota: 'Ten en cuenta que ',
+          precaucion: 'Eso sí, ten cuidado con esto: ',
+          precauciones: 'Eso sí, ten en cuenta estas precauciones: ',
+          recomendacion: 'Lo que te recomiendo es ',
+          diagnostico: 'Por lo que veo, ',
+          resumen: 'En resumen, ',
+          clima: 'Con el clima de hoy, ',
+        };
+        if (naturalOpeners[key]) {
+          return naturalOpeners[key];
+        }
+        return `${raw}, `;
+      })
       .replace(/[\*\_\#\~\`]/g, '')
-      .replace(/«|»/g, '')
+      .replace(/«|»|"/g, '')
+      // Suavizar paréntesis en incisos naturales con comas
+      .replace(/\s*\(([^)]{1,90})\)\s*/g, ', $1, ')
+      // Expandir unidades y rangos al español hablado
+      .replace(/(\d+)\s*[–-]\s*(\d+)\s*ml\/[lL]\b/g, '$1 a $2 mililitros por litro')
+      .replace(/(\d+)\s*ml\/[lL]\b/g, '$1 mililitros por litro')
+      .replace(/(\d+)\s*[–-]\s*(\d+)\s*ml\b/g, '$1 a $2 mililitros')
+      .replace(/(\d+)\s*ml\b/g, '$1 mililitros')
+      .replace(/(\d+)\s*cm\b/g, '$1 centímetros')
+      .replace(/(\d+)\s*°C/g, '$1 grados')
+      .replace(/(\d+)\s*km\/h/gi, '$1 kilómetros por hora')
+      .replace(/~(\d)/g, 'unos $1')
+      .replace(/\blx\b/gi, 'lux')
+      .replace(/(\d+)\s*[–-]\s*(\d+)\s*días/gi, '$1 a $2 días')
+      .replace(/(\d+)\s*d\b/g, '$1 días')
       .replace(/\bVPD\b/g, 'humedad del ambiente')
       .replace(/\bCO2\b/g, 'dióxido de carbono')
+      .replace(/\bASPCA\b/g, 'seguridad veterinaria')
       .replace(/%/g, ' por ciento')
+      // Convertir barras entre palabras ("pulgón/cochinilla") en "o"
+      .replace(/([a-záéíóúñ])\/([a-záéíóúñ])/gi, '$1 o $2')
+      // Evitar dos puntos secos en medio de frase
+      .replace(/:\s+/g, ', ')
+      .replace(/,\s*,/g, ',')
+      .replace(/\s+([.,!?])/g, '$1')
       .replace(/\s+/g, ' ')
       .trim();
 
     if (!cleaned) continue;
-    if (!/[.!?…:]$/.test(cleaned)) {
+    if (!/[.!?…,]$/.test(cleaned)) {
       cleaned += '.';
     }
     spokenParts.push(cleaned);
   }
 
-  const finalSpeech = spokenParts.join(' ');
+  const finalSpeech = spokenParts
+    .join(' ')
+    .replace(/,\s*\./g, '.')
+    .replace(/\s+/g, ' ')
+    .trim();
   return finalSpeech || rawText.replace(/[\*\_\#\~\`•]/g, '').replace(/\s+/g, ' ').trim();
 }
 
@@ -404,20 +464,40 @@ export async function playLocalAudioUri(
 }
 
 /**
- * Sintetiza un único fragmento (<= 1400 caracteres) con ElevenLabs o devuelve el audio en caché.
+ * Sintetiza un único fragmento (<= 1400 caracteres) con ElevenLabs usando prosodia continua
+ * (previous_text / next_text), calidad 44.1kHz y cadencia conversacional humana en español.
  */
 async function synthesizeChunkWithElevenLabs(
-  chunkText: string
+  chunkText: string,
+  prosodyContext?: { previousText?: string; nextText?: string }
 ): Promise<{ uri: string; isWebDataUri?: boolean; durationSeconds: number } | null> {
   const cached = sessionAudioCache.get(chunkText);
   if (cached?.uri) return cached;
 
-  const estimatedDurationSec = Math.max(3, Math.round((chunkText.length * 92) / 1000));
+  const estimatedDurationSec = Math.max(3, Math.round((chunkText.length * 90) / 1000));
   const elevenModels = [ELEVENLABS_MODEL_ID, 'eleven_flash_v2_5', 'eleven_turbo_v2_5'];
 
   for (const modelId of elevenModels) {
     try {
-      const endpoint = `https://api.elevenlabs.io/v1/text-to-speech/${ELEVENLABS_VOICE_ID}?optimize_streaming_latency=1`;
+      const endpoint = `https://api.elevenlabs.io/v1/text-to-speech/${ELEVENLABS_VOICE_ID}?output_format=mp3_44100_128&optimize_streaming_latency=1`;
+
+      const bodyPayload: Record<string, any> = {
+        text: chunkText,
+        model_id: modelId,
+        voice_settings: {
+          stability: 0.44,
+          similarity_boost: 0.78,
+          style: 0.36,
+          use_speaker_boost: true,
+          speed: 0.97,
+        },
+      };
+      if (prosodyContext?.previousText) {
+        bodyPayload.previous_text = prosodyContext.previousText.slice(-260);
+      }
+      if (prosodyContext?.nextText) {
+        bodyPayload.next_text = prosodyContext.nextText.slice(0, 260);
+      }
 
       const res = await fetchWithTimeout(
         endpoint,
@@ -428,16 +508,7 @@ async function synthesizeChunkWithElevenLabs(
             'Content-Type': 'application/json',
             Accept: 'audio/mpeg',
           },
-          body: JSON.stringify({
-            text: chunkText,
-            model_id: modelId,
-            voice_settings: {
-              stability: 0.25,
-              similarity_boost: 0.86,
-              style: 0.68,
-              use_speaker_boost: true,
-            },
-          }),
+          body: JSON.stringify(bodyPayload),
         },
         35000
       );
@@ -544,9 +615,11 @@ export async function speakWithElevenLabs(
   const chunks = splitTextIntoSpeechChunks(cleanText, MAX_TTS_CHUNK_CHARS);
   const totalEstimatedSec = Math.max(4, Math.round((cleanText.length * 92) / 1000));
 
-  // Pre-sintetizar el primer bloque; si falla, caer a respaldo expresivo
+  // Pre-sintetizar el primer bloque con contexto prosódico del segundo
   let nextChunkPromise: Promise<{ uri: string; isWebDataUri?: boolean; durationSeconds: number } | null> | null =
-    synthesizeChunkWithElevenLabs(chunks[0]);
+    synthesizeChunkWithElevenLabs(chunks[0], {
+      nextText: chunks[1],
+    });
 
   const firstChunkAudio = await nextChunkPromise;
   if (activePlaybackSessionId !== sessionId) {
@@ -557,16 +630,21 @@ export async function speakWithElevenLabs(
     return await fallbackExpressiveSpeech(cleanText, callbacks);
   }
 
-  // Reproducir cada bloque secuencialmente precargando el siguiente en paralelo (cero cortes en textos largos)
+  // Reproducir cada bloque secuencialmente precargando el siguiente en paralelo con prosodia continua
   let currentAudio: { uri: string; isWebDataUri?: boolean; durationSeconds: number } | null = firstChunkAudio;
   for (let i = 0; i < chunks.length; i++) {
     if (activePlaybackSessionId !== sessionId) {
       return { success: false };
     }
 
-    // Lanzar síntesis del siguiente fragmento en paralelo mientras suena el actual
+    // Lanzar síntesis del siguiente fragmento en paralelo manteniendo entonación continua
     nextChunkPromise =
-      i + 1 < chunks.length ? synthesizeChunkWithElevenLabs(chunks[i + 1]) : null;
+      i + 1 < chunks.length
+        ? synthesizeChunkWithElevenLabs(chunks[i + 1], {
+            previousText: chunks[i],
+            nextText: chunks[i + 2],
+          })
+        : null;
 
     if (currentAudio) {
       await playResolvedChunkPromise(currentAudio, sessionId);

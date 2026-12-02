@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -40,7 +40,16 @@ import { SpeciesEncyclopediaDetailModal } from '../../components/SpeciesEncyclop
 import { SpaceDestinationPickerModal, PlantToPlaceTarget } from '../../components/SpaceDestinationPickerModal';
 
 import { searchBotanicalWithTypesense, searchBotanicalSync } from '../../services/typesenseService';
-import { syncWateringAlarmWithSanctuary } from '../../services/iosNotificationAlarmService';
+import {
+  syncWateringAlarmWithSanctuary,
+  updateIOSAlarm,
+} from '../../services/iosNotificationAlarmService';
+import {
+  getDeviceAgendaSnapshot,
+  createSyncedPlantReminder,
+  inferFollowUpSuggestion,
+  DeviceAgendaSnapshot,
+} from '../../services/plantTreatmentService';
 import { BotanicalRitualsModal } from '../../components/BotanicalRitualsModal';
 import { SanctuaryOpticalSeedModal } from '../../components/SanctuaryOpticalSeedModal';
 import { IOSWidgetsGalleryModal } from '../../components/IOSWidgetsGalleryModal';
@@ -82,7 +91,11 @@ import {
   BotanicalCameraBubbleModal,
   CapturedBubbleFrame,
 } from '../../components/BotanicalCameraBubbleModal';
-import { getCircadianTheme, CircadianPhaseId } from '../../utils/circadianTheme';
+import {
+  getCircadianTheme,
+  resolveCircadianPhaseId,
+  CircadianPhaseId,
+} from '../../utils/circadianTheme';
 import {
   identifyPlantWithOpenRouter,
   SpaceBotanicalContext,
@@ -165,11 +178,27 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
   const [pickerActionTitle, setPickerActionTitle] = useState<string>('Ubicar en este espacio');
   const [relocatingPlantId, setRelocatingPlantId] = useState<string | null>(null);
 
-  // Tema circadiano reactivo a la hora del día o al selector de previsualización
-  const theme = useMemo(
-    () => getCircadianTheme(circadianPreviewPhase || undefined, currentTime, onboardingData?.location),
-    [circadianPreviewPhase, currentTime, onboardingData?.location]
+  // Fase circadiana estable (evita recrear theme y re-renderizar cada 60s si la fase no cambió)
+  const resolvedCircadianPhase = resolveCircadianPhaseId(
+    circadianPreviewPhase || undefined,
+    currentTime
   );
+  const theme = useMemo(
+    () => getCircadianTheme(resolvedCircadianPhase, currentTime, onboardingData?.location),
+    [resolvedCircadianPhase, onboardingData?.location]
+  );
+
+  // Instantánea viva de recordatorios de plantas, alarmas iOS y Agenda del teléfono para el Asistente
+  const [deviceAgendaSnapshot, setDeviceAgendaSnapshot] = useState<DeviceAgendaSnapshot | null>(null);
+  const refreshDeviceAgenda = useCallback(() => {
+    getDeviceAgendaSnapshot(14)
+      .then(snap => setDeviceAgendaSnapshot(snap))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    refreshDeviceAgenda();
+  }, [refreshDeviceAgenda]);
 
   // Modal para añadir un nuevo espacio dinámico con estudio deslizante
   const [isAddSpaceModalOpen, setIsAddSpaceModalOpen] = useState<boolean>(false);
@@ -1762,8 +1791,63 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
       bioclimaticZone: onboardingData?.location?.bioclimaticZone,
       experienceLevel: onboardingData?.account?.experienceLevel,
       goals: onboardingData?.goals,
+      deviceNowIso: new Date().toISOString(),
+      deviceLocalDateLabel: new Date().toLocaleString('es-ES', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      deviceTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      devicePlatform: Platform.OS === 'ios' ? 'iPhone (iOS)' : Platform.OS,
+      locationCoords: {
+        latitude: onboardingData?.location?.latitude,
+        longitude: onboardingData?.location?.longitude,
+        altitudeMeters: onboardingData?.location?.altitudeMeters,
+        floorOrApt: onboardingData?.location?.floorOrApt,
+      },
+      plantReminders: (deviceAgendaSnapshot?.plantReminders || []).map(r => ({
+        id: r.id,
+        plantName: r.plantName,
+        title: r.title,
+        dueDateIso: r.dueDateIso,
+        completed: r.completed,
+        syncedToCalendar: r.syncedToCalendar,
+        syncedToReminders: r.syncedToReminders,
+      })),
+      iosAlarms: (deviceAgendaSnapshot?.iosAlarms || []).map(a => ({
+        id: a.id,
+        type: a.type,
+        title: a.title,
+        timeLabel: `${String(a.timeHour).padStart(2, '0')}:${String(a.timeMinute).padStart(2, '0')}`,
+        enabled: a.enabled,
+      })),
+      deviceAgenda: deviceAgendaSnapshot
+        ? {
+            calendarEvents: deviceAgendaSnapshot.calendarEvents.map(e => ({
+              title: e.title,
+              startIso: e.startIso,
+            })),
+            appleReminders: deviceAgendaSnapshot.appleReminders.map(r => ({
+              title: r.title,
+              dueIso: r.dueIso,
+            })),
+            calendarAuthorized: deviceAgendaSnapshot.calendarAuthorized,
+            remindersAuthorized: deviceAgendaSnapshot.remindersAuthorized,
+          }
+        : undefined,
     };
-  }, [userName, onboardingData, activeSpace, customSpacesList, plantsBySpace, liveWeather]);
+  }, [
+    userName,
+    onboardingData,
+    activeSpace,
+    customSpacesList,
+    plantsBySpace,
+    liveWeather,
+    deviceAgendaSnapshot,
+  ]);
 
   // ============================================================================
   // PÁGINA 0: SANTUARIO (HOME DASHBOARD PRINCIPAL - ESTILO TIDE 2026)
@@ -2991,8 +3075,9 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
       let replyText = '';
       let executedAction: AssistantAction | undefined;
 
-      // Flujo conversacional unificado: soporta texto largo, fotos con historial completo y audio directo
+      // Flujo conversacional unificado: soporta texto largo, voz natural sin listas, fotos con historial y audio directo
       const queryOptions = {
+        isVoiceInteraction: fromVoiceInteraction,
         ...(directAudioInput ? { audioInput: directAudioInput } : {}),
         ...(attachedImg?.base64
           ? { imageInput: { base64: attachedImg.base64, mimeType: 'image/jpeg' } }
@@ -3003,56 +3088,182 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
         directAudioInput ? '' : text,
         updatedHistory,
         assistantContext,
-        Object.keys(queryOptions).length > 0 ? queryOptions : undefined
+        queryOptions
       );
       replyText = res.text;
-      executedAction = res.action;
+      const executedActions: AssistantAction[] =
+        res.actions && res.actions.length > 0
+          ? res.actions
+          : res.action
+          ? [res.action]
+          : [];
+      executedAction = executedActions[0];
 
-      // Ejecución interactiva de órdenes en el santuario (Riego masivo, estados, etc.) con persistencia real
-      if (executedAction?.type === 'water_all_in_space') {
-        const spaceKey = executedAction.spaceName || activeSpace?.name || 'Salón';
-        const matchedKey =
-          Object.keys(plantsBySpace).find(
-            k => k.toLowerCase() === spaceKey.toLowerCase()
-          ) || spaceKey;
-        const nowIso = new Date().toISOString();
+      // Ejecución multifuncional de TODAS las órdenes del asistente (riego, notas, recordatorios iPhone, alta por foto, alarmas)
+      let shouldRefreshAgenda = false;
 
-        let nextPlantsMap: Record<string, UserPlant[]> = plantsBySpace;
-        setPlantsBySpace(prev => {
-          const currentList = prev[matchedKey] || [];
-          const updated = currentList.map(p => ({
-            ...p,
-            wateringStatus: 'hidratada' as const,
-            daysUntilNextWatering: 7,
-            lastWateredDate: nowIso,
-            lastWateredAtIso: nowIso,
-            lastWateredBy: userName,
-          }));
-          nextPlantsMap = { ...prev, [matchedKey]: updated };
-          persistPlantsBySpace(nextPlantsMap);
-          return nextPlantsMap;
-        });
+      for (const act of executedActions) {
+        if (act.type === 'water_all_in_space') {
+          const spaceKey = act.spaceName || activeSpace?.name || 'Salón';
+          const matchedKey =
+            Object.keys(plantsBySpace).find(
+              k => k.toLowerCase() === spaceKey.toLowerCase()
+            ) || spaceKey;
+          const nowIso = new Date().toISOString();
 
-        triggerHaptic(true);
-
-        // Registrar escudo anti-sobre-riego de 18h en Modo Colmena para las plantas del espacio
-        const affectedPlants = plantsBySpace[matchedKey] || [];
-        affectedPlants.forEach(p => {
-          recordColmenaCareAction({
-            plant: p,
-            actionType: 'riego',
-            performedByName: userName,
-          }).catch(() => {});
-        });
-
-        if (onboardingData?.account?.uid) {
-          syncSanctuaryToCloud(onboardingData.account.uid, {
-            ...onboardingData,
-            plantsBySpace: nextPlantsMap,
+          let nextPlantsMap: Record<string, UserPlant[]> = plantsBySpace;
+          setPlantsBySpace(prev => {
+            const currentList = prev[matchedKey] || [];
+            const updated = currentList.map(p => ({
+              ...p,
+              wateringStatus: 'hidratada' as const,
+              daysUntilNextWatering: 7,
+              lastWateredDate: nowIso,
+              lastWateredAtIso: nowIso,
+              lastWateredBy: userName,
+            }));
+            nextPlantsMap = { ...prev, [matchedKey]: updated };
+            persistPlantsBySpace(nextPlantsMap);
+            return nextPlantsMap;
           });
+
+          triggerHaptic(true);
+
+          const affectedPlants = plantsBySpace[matchedKey] || [];
+          affectedPlants.forEach(p => {
+            recordColmenaCareAction({
+              plant: p,
+              actionType: 'riego',
+              performedByName: userName,
+            }).catch(() => {});
+          });
+
+          if (onboardingData?.account?.uid) {
+            syncSanctuaryToCloud(onboardingData.account.uid, {
+              ...onboardingData,
+              plantsBySpace: nextPlantsMap,
+            });
+          }
+        } else if (act.type === 'water_plant' && act.plantId) {
+          handleWaterPlant(act.plantId);
+        } else if (act.type === 'add_plant_note' && act.plantId && act.noteText) {
+          const noteDateIso = act.dateIso || new Date().toISOString();
+          const inferred = inferFollowUpSuggestion(
+            act.noteText,
+            act.plantName || 'Planta',
+            noteDateIso
+          );
+          const isTreatment = inferred.treatmentId !== 'seguimiento_general';
+
+          setPlantsBySpace(prev => {
+            const updated: Record<string, UserPlant[]> = {};
+            Object.keys(prev).forEach(spKey => {
+              updated[spKey] = (prev[spKey] || []).map(p => {
+                if (p.id !== act.plantId) return p;
+                const nextLog = [
+                  {
+                    id: `event_ai_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                    type: isTreatment ? ('tratamiento' as const) : ('nota' as const),
+                    date: noteDateIso,
+                    title: isTreatment
+                      ? `Tratamiento: ${inferred.treatmentLabel}`
+                      : 'Nota añadida por Treegoh',
+                    notes: act.noteText,
+                    performedBy: userName,
+                  },
+                  ...(p.clinicalLog || []),
+                ];
+                return {
+                  ...p,
+                  notes: act.noteText,
+                  clinicalLog: nextLog,
+                };
+              });
+            });
+            persistPlantsBySpace(updated);
+            return updated;
+          });
+          triggerHaptic(true);
+        } else if (act.type === 'create_reminder' && act.reminderTitle) {
+          await createSyncedPlantReminder({
+            plantId: act.plantId,
+            plantName: act.plantName || 'Santuario',
+            spaceName: act.spaceName || activeSpace?.name,
+            title: act.reminderTitle,
+            notes: act.reminderNotes || act.reminderTitle,
+            dueDateIso: act.dueDateIso || new Date(Date.now() + 5 * 86400000).toISOString(),
+            syncToCalendar: true,
+            syncToReminders: true,
+          });
+          shouldRefreshAgenda = true;
+          triggerHaptic(true);
+        } else if (act.type === 'add_plant_to_space' && act.commonName) {
+          const requestedSpace = act.spaceName || activeSpace?.name || 'Salón';
+          const reqLower = requestedSpace.toLowerCase();
+          const matchedSpaceObj =
+            (customSpacesList || []).find(s => s.name.toLowerCase() === reqLower) ||
+            (customSpacesList || []).find(
+              s => s.name.toLowerCase().includes(reqLower) || reqLower.includes(s.name.toLowerCase())
+            );
+          const resolvedSpaceName = matchedSpaceObj?.name || requestedSpace;
+
+          const dbMatch = BOTANICAL_DATABASE.find(
+            b =>
+              b.scientificName.toLowerCase() === (act.scientificName || '').toLowerCase() ||
+              b.commonName.toLowerCase() === act.commonName!.toLowerCase()
+          );
+
+          const newPlantFromChat: UserPlant = {
+            id: `plant_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            spaceName: resolvedSpaceName,
+            commonName: act.commonName,
+            scientificName: act.scientificName || dbMatch?.scientificName || act.commonName,
+            family: dbMatch?.family,
+            imageUrl: attachedImg?.uri || dbMatch?.imageUrl || '',
+            wateringStatus: 'optimo',
+            daysUntilNextWatering: act.wateringIntervalDays || dbMatch?.wateringIntervalDays || 7,
+            lightCompatibility: 'optima',
+            lightCompatibilityNote: `Incorporada a «${resolvedSpaceName}» desde el Asistente Botánico.`,
+            isPetSafe: act.isPetSafe ?? dbMatch?.isPetSafe ?? false,
+            trait: dbMatch?.trait || 'Incorporada mediante identificación asistida.',
+            addedAt: new Date().toISOString(),
+            clinicalLog: [
+              {
+                id: `event_adopt_${Date.now()}`,
+                type: 'adopcion',
+                date: new Date().toISOString(),
+                title: `Añadida a ${resolvedSpaceName} por el Asistente`,
+                notes: attachedImg?.uri
+                  ? 'Registrada a partir de fotografía compartida en el chat.'
+                  : 'Registrada por instrucción en el asistente.',
+              },
+            ],
+          };
+
+          handleAddPlant(newPlantFromChat);
+          triggerHaptic(true);
+        } else if (act.type === 'toggle_alarm' && act.alarmIdOrType) {
+          const allAlarms = deviceAgendaSnapshot?.iosAlarms || [];
+          const foundAlarm = allAlarms.find(
+            a =>
+              a.id === act.alarmIdOrType ||
+              a.type.toLowerCase() === act.alarmIdOrType!.toLowerCase() ||
+              a.title.toLowerCase().includes(act.alarmIdOrType!.toLowerCase())
+          );
+          if (foundAlarm) {
+            await updateIOSAlarm(foundAlarm.id, {
+              enabled: act.alarmEnabled ?? true,
+              ...(act.alarmHour !== undefined ? { timeHour: act.alarmHour } : {}),
+              ...(act.alarmMinute !== undefined ? { timeMinute: act.alarmMinute } : {}),
+            });
+            shouldRefreshAgenda = true;
+            triggerHaptic(true);
+          }
         }
-      } else if (executedAction?.type === 'water_plant' && executedAction.plantId) {
-        handleWaterPlant(executedAction.plantId);
+      }
+
+      if (shouldRefreshAgenda) {
+        refreshDeviceAgenda();
       }
 
       const assistantMsgId = `msg_asst_${Date.now()}`;
@@ -3062,6 +3273,7 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
         text: replyText,
         timestamp: 'Ahora',
         action: executedAction,
+        actions: executedActions.length > 0 ? executedActions : undefined,
         isVoiceNote: fromVoiceInteraction,
         audioDurationSec: fromVoiceInteraction
           ? Math.max(6, Math.round(replyText.length / 13))
@@ -4457,13 +4669,27 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
     cachedPagesRef.current.tab3 = renderBibliaBotanicaPage();
   }
 
+  const isAnyModalOpen =
+    isAddPlantModalOpen ||
+    Boolean(selectedPlantForDetail) ||
+    isSpacePickerOpen ||
+    Boolean(selectedSpeciesForMonograph) ||
+    isAddSpaceModalOpen ||
+    isBubbleCameraOpen ||
+    isProfileModalOpen ||
+    isSoundscapeModalOpen ||
+    isAssistantModalOpen ||
+    isRitualsModalOpen ||
+    isOpticalSeedModalOpen ||
+    isWidgetsGalleryOpen;
+
   return (
     <CircadianBackground
       coords={onboardingData.location}
       theme={theme}
       currentTime={currentTime}
       weatherCondition={liveWeather?.condition || 'despejado'}
-      isPaused={activeNavTab === 1 || isTypingMode}
+      isPaused={activeNavTab === 1 || isTypingMode || isAnyModalOpen}
     >
       {/* CAPA DE OSCURECIMIENTO DINÁMICO DEL 85% AL PASAR AL ASISTENTE */}
       <Animated.View
@@ -4555,6 +4781,7 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
           onWaterPlant={handleWaterPlant}
           onDeletePlant={handleDeletePlant}
           onUpdatePlant={handleUpdatePlant}
+          onRemindersChanged={refreshDeviceAgenda}
           onRelocatePlant={plant => {
             setSelectedPlantForDetail(null);
             setTimeout(() => {

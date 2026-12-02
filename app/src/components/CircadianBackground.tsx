@@ -3,8 +3,17 @@ import { View, StyleSheet, useWindowDimensions, Animated } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
 import Svg, { Line } from 'react-native-svg';
-import { CircadianPhaseId, CircadianThemeConfig, getCircadianTheme } from '../utils/circadianTheme';
+import {
+  CircadianPhaseId,
+  CircadianThemeConfig,
+  getCircadianTheme,
+  getDynamicMeshShaderConfig,
+} from '../utils/circadianTheme';
 import { WeatherConditionType } from '../services/weatherService';
+import {
+  FluidMeshShaderCanvas,
+  isHardwareMeshShaderAvailable,
+} from './FluidMeshShaderCanvas';
 
 interface CircadianBackgroundProps {
   children?: React.ReactNode;
@@ -33,7 +42,13 @@ export const CircadianBackground: React.FC<CircadianBackgroundProps> = React.mem
     return getCircadianTheme(phaseOverride, currentTime || new Date(), coords);
   }, [themeProp, phaseOverride, currentTime, coords]);
 
-  // Dimensiones abstractas fluidas no circulares para romper la rigidez geométrica
+  const useHardwareShader = isHardwareMeshShaderAvailable();
+  const meshShaderConfig = useMemo(
+    () => getDynamicMeshShaderConfig(theme, weatherCondition),
+    [theme, weatherCondition]
+  );
+
+  // Dimensiones abstractas fluidas no circulares (solo para el respaldo sin Metal/WebGL)
   const fluidWidth1 = Math.round(width * 1.4);
   const fluidHeight1 = Math.round(height * 0.55);
 
@@ -43,7 +58,7 @@ export const CircadianBackground: React.FC<CircadianBackgroundProps> = React.mem
   const fluidWidth3 = Math.round(width * 1.35);
   const fluidHeight3 = Math.round(height * 0.52);
 
-  // 3 Loops continuos asíncronos con periodos no múltiplos para generar patrones no repetitivos
+  // 3 Loops continuos asíncronos (inactivos cuando el shader GPU Metal/WebGL está activo)
   const fluidAnim1 = useRef(new Animated.Value(0)).current;
   const fluidAnim2 = useRef(new Animated.Value(0)).current;
   const fluidAnim3 = useRef(new Animated.Value(0)).current;
@@ -52,7 +67,7 @@ export const CircadianBackground: React.FC<CircadianBackgroundProps> = React.mem
   const rainAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    if (isPaused) return;
+    if (isPaused || useHardwareShader) return;
     const isWindy = weatherCondition === 'viento';
     const mult = isWindy ? 0.65 : 1; // Más veloz si hay viento
 
@@ -110,7 +125,7 @@ export const CircadianBackground: React.FC<CircadianBackgroundProps> = React.mem
       loop2.stop();
       loop3.stop();
     };
-  }, [fluidAnim1, fluidAnim2, fluidAnim3, weatherCondition, isPaused]);
+  }, [fluidAnim1, fluidAnim2, fluidAnim3, weatherCondition, isPaused, useHardwareShader]);
 
   useEffect(() => {
     if (isPaused) return;
@@ -178,7 +193,7 @@ export const CircadianBackground: React.FC<CircadianBackgroundProps> = React.mem
 
   return (
     <View style={styles.root}>
-      {/* 1. Degradado Base Circadiano Vivo */}
+      {/* 1. Degradado Base Circadiano Vivo (siempre presente como base instantánea en frame 0) */}
       <LinearGradient
         colors={theme.gradientColors}
         start={{ x: 0.5, y: 0.0 }}
@@ -186,68 +201,82 @@ export const CircadianBackground: React.FC<CircadianBackgroundProps> = React.mem
         style={StyleSheet.absoluteFill}
       />
 
-      {/* 2. Fluido Abstracto Superior (Luz Cenital / Aurora) */}
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.ambientFluid,
-          {
-            width: fluidWidth1,
-            height: fluidHeight1,
-            borderRadius: fluidHeight1 / 2,
-            top: -fluidHeight1 * 0.28,
-            left: -fluidWidth1 * 0.18,
-            backgroundColor: theme.ambientOrbTop,
-            transform: [
-              { translateX: body1TranslateX },
-              { translateY: body1TranslateY },
-              { rotate: body1Rotate },
-              { scale: body1Scale },
-            ],
-          },
-        ]}
-      />
+      {/* 2. Shader Orgánico GPU (Metal iOS Nativo / WebGL Web) vinculado en vivo al clima y hora */}
+      {useHardwareShader ? (
+        <FluidMeshShaderCanvas config={meshShaderConfig} paused={isPaused} />
+      ) : (
+        <>
+          {/* Respaldo fluido con 3 capas + BlurView para Expo Go / Android */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.ambientFluid,
+              {
+                width: fluidWidth1,
+                height: fluidHeight1,
+                borderRadius: fluidHeight1 / 2,
+                top: -fluidHeight1 * 0.28,
+                left: -fluidWidth1 * 0.18,
+                backgroundColor: theme.ambientOrbTop,
+                transform: [
+                  { translateX: body1TranslateX },
+                  { translateY: body1TranslateY },
+                  { rotate: body1Rotate },
+                  { scale: body1Scale },
+                ],
+              },
+            ]}
+          />
 
-      {/* 3. Fluido Abstracto Central (Refracción Atmosférica) */}
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.ambientFluid,
-          {
-            width: fluidWidth2,
-            height: fluidHeight2,
-            borderRadius: fluidHeight2 / 2,
-            top: height * 0.28,
-            right: -fluidWidth2 * 0.2,
-            backgroundColor: theme.ambientOrbCenter,
-            transform: [
-              { translateX: body2TranslateX },
-              { translateY: body2TranslateY },
-              { rotate: body2Rotate },
-              { scale: body2Scale },
-            ],
-          },
-        ]}
-      />
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.ambientFluid,
+              {
+                width: fluidWidth2,
+                height: fluidHeight2,
+                borderRadius: fluidHeight2 / 2,
+                top: height * 0.28,
+                right: -fluidWidth2 * 0.2,
+                backgroundColor: theme.ambientOrbCenter,
+                transform: [
+                  { translateX: body2TranslateX },
+                  { translateY: body2TranslateY },
+                  { rotate: body2Rotate },
+                  { scale: body2Scale },
+                ],
+              },
+            ]}
+          />
 
-      {/* 4. Fluido Abstracto Inferior (Bruma de Tierra / Ocaso) */}
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.ambientFluid,
-          {
-            width: fluidWidth3,
-            height: fluidHeight3,
-            borderRadius: fluidHeight3 / 2,
-            bottom: -fluidHeight3 * 0.26,
-            left: -fluidWidth3 * 0.15,
-            backgroundColor: theme.ambientOrbBottom,
-            transform: [{ translateY: body3TranslateY }, { scale: body3Scale }],
-          },
-        ]}
-      />
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.ambientFluid,
+              {
+                width: fluidWidth3,
+                height: fluidHeight3,
+                borderRadius: fluidHeight3 / 2,
+                bottom: -fluidHeight3 * 0.26,
+                left: -fluidWidth3 * 0.15,
+                backgroundColor: theme.ambientOrbBottom,
+                transform: [{ translateY: body3TranslateY }, { scale: body3Scale }],
+              },
+            ]}
+          />
 
-      {/* 5. Precipitaciones de lluvia en vivo si el clima nativo lo detecta */}
+          {!isPaused && (
+            <BlurView
+              intensity={58}
+              tint={theme.id === 'night' ? 'dark' : 'default'}
+              style={StyleSheet.absoluteFill}
+              pointerEvents="none"
+            />
+          )}
+        </>
+      )}
+
+      {/* 3. Precipitaciones de lluvia en vivo si el clima nativo lo detecta */}
       {weatherCondition === 'lluvia' && (
         <Animated.View
           pointerEvents="none"
@@ -287,29 +316,19 @@ export const CircadianBackground: React.FC<CircadianBackgroundProps> = React.mem
         </Animated.View>
       )}
 
-      {/* 6. Desenfoque óptico Mesh Gradient real (activo en Santuario/Espacios/Guía; pausado al escribir en chat) */}
-      {!isPaused && (
-        <BlurView
-          intensity={58}
-          tint={theme.id === 'night' ? 'dark' : 'default'}
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-        />
-      )}
-
-      {/* 7. Velo atmosférico ligero para mantener el fondo mesh luminoso */}
+      {/* 4. Velo atmosférico ligero para contraste óptimo del cristal y tipografía blanca */}
       <LinearGradient
         colors={
           theme.id === 'night'
-            ? ['rgba(0, 0, 0, 0.02)', 'rgba(0, 0, 0, 0.08)', 'rgba(0, 0, 0, 0.16)']
-            : ['rgba(0, 0, 0, 0.0)', 'rgba(0, 0, 0, 0.04)', 'rgba(0, 0, 0, 0.10)']
+            ? ['rgba(0, 0, 0, 0.04)', 'rgba(0, 0, 0, 0.10)', 'rgba(0, 0, 0, 0.18)']
+            : ['rgba(0, 0, 0, 0.04)', 'rgba(0, 0, 0, 0.08)', 'rgba(0, 0, 0, 0.16)']
         }
         locations={[0, 0.45, 1]}
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
       />
 
-      {/* 8. Velo sutil satinado para integrar el cristal de las tarjetas */}
+      {/* 5. Velo sutil satinado para integrar el cristal de las tarjetas */}
       <View pointerEvents="none" style={styles.softSheenVeil} />
 
       {/* Contenido en flujo */}

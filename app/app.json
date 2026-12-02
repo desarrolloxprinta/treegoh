@@ -25,7 +25,11 @@
         "NSCameraUsageDescription": "Treegoh utiliza la cámara para medir ópticamente la luz natural y detectar con IA la distancia a la ventana de tus plantas.",
         "NSPhotoLibraryUsageDescription": "Treegoh analiza la fotografía de tu estancia para calcular automáticamente la distancia a la ventana, luminosidad Lux y riesgos térmicos.",
         "NSPhotoLibraryAddUsageDescription": "Treegoh permite guardar y gestionar las fotografías del seguimiento botánico de tus plantas.",
-        "NSMicrophoneUsageDescription": "Treegoh utiliza el micrófono para permitirte realizar consultas botánicas por voz con el asistente."
+        "NSMicrophoneUsageDescription": "Treegoh utiliza el micrófono para permitirte realizar consultas botánicas por voz con el asistente.",
+        "NSCalendarsUsageDescription": "Treegoh vincula tus recordatorios de tratamientos, riegos y revisiones con el Calendario de tu iPhone.",
+        "NSCalendarsFullAccessUsageDescription": "Treegoh sincroniza y consulta tus recordatorios de tratamientos y cuidados botánicos en el Calendario de tu iPhone.",
+        "NSRemindersUsageDescription": "Treegoh crea y consulta recordatorios de seguimiento botánico en la app Recordatorios de tu iPhone.",
+        "NSRemindersFullAccessUsageDescription": "Treegoh vincula tus notas de tratamientos y cuidados de plantas con tus Recordatorios de iPhone."
       }
     },
     "android": {

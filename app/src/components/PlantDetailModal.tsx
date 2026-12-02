@@ -44,6 +44,16 @@ import { UserPlant, PlantClinicalEvent, PlantClinicalEventType } from '../types/
 import { BOTANICAL_DATABASE, ComprehensiveSpecies } from '../constants/botanicalDatabase';
 import { getPlantOverwateringCooldown } from '../services/reminderService';
 import { recordColmenaCareAction } from '../services/sanctuarySyncService';
+import {
+  TYPICAL_TREATMENT_PRESETS,
+  inferFollowUpSuggestion,
+  createSyncedPlantReminder,
+  getRemindersForPlant,
+  togglePlantReminderCompleted,
+  deletePlantReminder,
+  PlantFollowUpReminder,
+  FollowUpSuggestion,
+} from '../services/plantTreatmentService';
 
 interface PlantDetailModalProps {
   plant: UserPlant | null;
@@ -55,6 +65,7 @@ interface PlantDetailModalProps {
   onReScanPlantWithCamera?: (plant: UserPlant) => void;
   onOpenScientificMonograph?: (plant: UserPlant) => void;
   onRelocatePlant?: (plant: UserPlant) => void;
+  onRemindersChanged?: () => void;
 }
 
 type ClinicalTab = 'historia' | 'cuidados' | 'bitacora';
@@ -69,6 +80,7 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
   onReScanPlantWithCamera,
   onOpenScientificMonograph,
   onRelocatePlant,
+  onRemindersChanged,
 }) => {
   const insets = useSafeAreaInsets();
   const safeBottom = Math.max(insets.bottom, Platform.OS === 'ios' ? 28 : 16);
@@ -88,11 +100,22 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
   const [datePickTarget, setDatePickTarget] = useState<'compra' | 'riego' | 'fertilizacion' | null>(null);
   const [newClinicalNote, setNewClinicalNote] = useState('');
   const [isAddingNote, setIsAddingNote] = useState(false);
+  const [noteDaysAgo, setNoteDaysAgo] = useState<number>(0);
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
+  const [pendingSuggestion, setPendingSuggestion] = useState<FollowUpSuggestion | null>(null);
+  const [customFollowUpDays, setCustomFollowUpDays] = useState<number>(5);
+  const [isSavingReminder, setIsSavingReminder] = useState<boolean>(false);
+  const [plantReminders, setPlantReminders] = useState<PlantFollowUpReminder[]>([]);
 
-  // Inicializar borrador de apodo cuando cambia la planta
+  // Inicializar borrador de apodo y cargar recordatorios vinculados a esta planta
   useEffect(() => {
     if (plant) {
       setNicknameDraft(plant.nickname || '');
+      setPendingSuggestion(null);
+      setIsAddingNote(false);
+      setNoteDaysAgo(0);
+      setSelectedPresetId(null);
+      getRemindersForPlant(plant.id).then(setPlantReminders).catch(() => {});
     }
   }, [plant?.id]);
 
@@ -231,14 +254,17 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
 
   if (!plant) return null;
 
-  // Helper para guardar cambios en la planta
-  const savePlantUpdates = (updates: Partial<UserPlant>, logEvent?: { type: PlantClinicalEventType; title: string; notes?: string }) => {
+  // Helper para guardar cambios en la planta (soporta fecha personalizada para tratamientos pasados)
+  const savePlantUpdates = (
+    updates: Partial<UserPlant>,
+    logEvent?: { type: PlantClinicalEventType; title: string; notes?: string; dateIso?: string }
+  ) => {
     let nextEvents = [...(plant.clinicalLog || [])];
     if (logEvent) {
       const event: PlantClinicalEvent = {
         id: `event_${Date.now()}`,
         type: logEvent.type,
-        date: new Date().toISOString(),
+        date: logEvent.dateIso || new Date().toISOString(),
         title: logEvent.title,
         notes: logEvent.notes,
       };
@@ -544,20 +570,101 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
     setIsNicknameEditing(false);
   };
 
-  // 7. AÑADIR NOTA CLÍNICA
+  // 7. AÑADIR NOTA / TRATAMIENTO CLÍNICO + SUGERENCIA INTELIGENTE DE RECORDATORIO
+  const handleSelectTreatmentPreset = (presetId: string) => {
+    triggerHaptic(false);
+    const preset = TYPICAL_TREATMENT_PRESETS.find(p => p.id === presetId);
+    if (!preset) return;
+    setSelectedPresetId(preset.id);
+    setNewClinicalNote(preset.defaultNote);
+    setCustomFollowUpDays(preset.followUpDays);
+    setIsAddingNote(true);
+  };
+
   const handleAddCustomNote = () => {
-    if (!newClinicalNote.trim()) return;
+    const trimmed = newClinicalNote.trim();
+    if (!trimmed) return;
     triggerHaptic(true);
+
+    const appliedDate = new Date(Date.now() - noteDaysAgo * 86400000);
+    const appliedIso = appliedDate.toISOString();
+    const suggestion = inferFollowUpSuggestion(trimmed, plant.commonName, appliedIso);
+    const isTreatment = suggestion.treatmentId !== 'seguimiento_general';
+
     savePlantUpdates(
-      {},
       {
-        type: 'diagnostico',
-        title: 'Anotación clínica botánica',
-        notes: newClinicalNote.trim(),
+        notes: trimmed,
+      },
+      {
+        type: isTreatment ? 'tratamiento' : 'nota',
+        title: isTreatment ? `Tratamiento: ${suggestion.treatmentLabel}` : 'Nota botánica',
+        notes: trimmed,
+        dateIso: appliedIso,
       }
     );
+
+    setPendingSuggestion(suggestion);
+    setCustomFollowUpDays(suggestion.recommendedDays);
     setNewClinicalNote('');
+    setSelectedPresetId(null);
+    setNoteDaysAgo(0);
     setIsAddingNote(false);
+  };
+
+  const handleConfirmSuggestedReminder = async () => {
+    if (!pendingSuggestion || isSavingReminder) return;
+    setIsSavingReminder(true);
+    triggerHaptic(true);
+
+    try {
+      const baseDue = new Date(Date.now() + customFollowUpDays * 86400000);
+      baseDue.setHours(10, 0, 0, 0);
+
+      const res = await createSyncedPlantReminder({
+        plantId: plant.id,
+        plantName: plant.commonName,
+        spaceName: plant.spaceName,
+        title: pendingSuggestion.title,
+        notes: pendingSuggestion.notes,
+        dueDateIso: baseDue.toISOString(),
+        treatmentTag: pendingSuggestion.treatmentLabel,
+        syncToCalendar: true,
+        syncToReminders: true,
+      });
+
+      const refreshed = await getRemindersForPlant(plant.id);
+      setPlantReminders(refreshed);
+      onRemindersChanged?.();
+      setPendingSuggestion(null);
+
+      const syncedChannels: string[] = ['Treegoh'];
+      if (res.syncedCalendar) syncedChannels.push('Calendario iPhone');
+      if (res.syncedReminders) syncedChannels.push('Recordatorios Apple');
+      if (res.syncedNotification) syncedChannels.push('Alarma local');
+
+      Alert.alert(
+        'Recordatorio programado',
+        `«${pendingSuggestion.title}» guardado para el ${formatShortDate(baseDue.toISOString())}.\n\nSincronizado con: ${syncedChannels.join(' · ')}.`
+      );
+    } finally {
+      setIsSavingReminder(false);
+    }
+  };
+
+  const handleToggleReminderDone = async (reminderId: string) => {
+    triggerHaptic(false);
+    await togglePlantReminderCompleted(reminderId);
+    const refreshed = await getRemindersForPlant(plant.id);
+    setPlantReminders(refreshed);
+    onRemindersChanged?.();
+  };
+
+  const handleDeleteReminderItem = async (reminderId: string) => {
+    triggerHaptic(false);
+    await deletePlantReminder(reminderId);
+    const refreshed = await getRemindersForPlant(plant.id);
+    setPlantReminders(refreshed);
+    onRemindersChanged?.();
   };
 
   // Helpers de fechas
@@ -766,6 +873,59 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
             {/* ======================================================== */}
             {activeTab === 'historia' && (
               <View style={styles.tabSection}>
+                {/* 1.0 Acceso rápido a Notas de Tratamiento y Seguimiento */}
+                <View style={styles.clinicalCard}>
+                  <GlassCardSheen />
+                  <View style={styles.cardHeaderRow}>
+                    <View style={[styles.iconCircleSmall, { backgroundColor: 'rgba(134, 239, 172, 0.16)' }]}>
+                      <TreegohIcon name="escudo_fitosanitario" size={17} color="#86EFAC" glow={false} />
+                    </View>
+                    <View style={styles.cardTitleCol}>
+                      <Text style={styles.cardTitle}>Notas y Tratamientos</Text>
+                      <Text style={styles.cardSubTitle}>
+                        {plant.notes
+                          ? `Última nota: ${plant.notes}`
+                          : 'Registra jabón potásico, neem, podas o cualquier observación'}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.treatmentChipsRow}
+                  >
+                    {TYPICAL_TREATMENT_PRESETS.slice(0, 5).map(preset => (
+                      <TouchableOpacity
+                        key={preset.id}
+                        style={styles.treatmentQuickChip}
+                        onPress={() => {
+                          setActiveTab('bitacora');
+                          handleSelectTreatmentPreset(preset.id);
+                        }}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.treatmentQuickChipText}>{preset.label}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+
+                  <TouchableOpacity
+                    style={styles.cardSecondaryActionBtn}
+                    onPress={() => {
+                      triggerHaptic();
+                      setActiveTab('bitacora');
+                      setIsAddingNote(true);
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <TreegohIcon name="mas" size={13} color="#E6E8C4" glow={false} />
+                    <Text style={styles.cardSecondaryActionText}>
+                      Escribir nota y programar seguimiento
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
                 {/* 1.1 Tarjeta Fecha de Adopción / Compra */}
                 <View style={styles.clinicalCard}>
                   <GlassCardSheen />
@@ -1071,7 +1231,7 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
             {activeTab === 'bitacora' && (
               <View style={styles.tabSection}>
                 <View style={styles.bitacoraHeaderRow}>
-                  <Text style={styles.bitacoraSectionTitle}>Bitácora de Intervenciones</Text>
+                  <Text style={styles.bitacoraSectionTitle}>Notas, Tratamientos y Bitácora</Text>
                   <TouchableOpacity
                     style={styles.addNoteBtn}
                     onPress={() => setIsAddingNote(prev => !prev)}
@@ -1082,14 +1242,78 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
                   </TouchableOpacity>
                 </View>
 
-                {/* Editor para nueva nota clínica */}
+                {/* Chips rápidos de tratamientos típicos (jabón potásico, neem, fungicida, etc.) */}
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.treatmentChipsRow}
+                >
+                  {TYPICAL_TREATMENT_PRESETS.map(preset => {
+                    const isSel = selectedPresetId === preset.id;
+                    return (
+                      <TouchableOpacity
+                        key={preset.id}
+                        style={[
+                          styles.treatmentQuickChip,
+                          isSel && styles.treatmentQuickChipSelected,
+                        ]}
+                        onPress={() => handleSelectTreatmentPreset(preset.id)}
+                        activeOpacity={0.8}
+                      >
+                        <Text
+                          style={[
+                            styles.treatmentQuickChipText,
+                            isSel && styles.treatmentQuickChipTextSelected,
+                          ]}
+                        >
+                          {preset.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+
+                {/* Editor para nueva nota / tratamiento con selector de fecha de aplicación */}
                 {isAddingNote && (
                   <View style={styles.newNoteBox}>
+                    <Text style={styles.noteDateLabel}>Fecha de aplicación:</Text>
+                    <View style={styles.noteDateChipsRow}>
+                      {[
+                        { days: 0, label: 'Hoy' },
+                        { days: 1, label: 'Ayer' },
+                        { days: 2, label: 'Hace 2d' },
+                        { days: 3, label: 'Hace 3d' },
+                        { days: 7, label: 'Hace 7d' },
+                      ].map(opt => (
+                        <TouchableOpacity
+                          key={opt.days}
+                          style={[
+                            styles.noteDateChip,
+                            noteDaysAgo === opt.days && styles.noteDateChipActive,
+                          ]}
+                          onPress={() => {
+                            triggerHaptic();
+                            setNoteDaysAgo(opt.days);
+                          }}
+                          activeOpacity={0.8}
+                        >
+                          <Text
+                            style={[
+                              styles.noteDateChipText,
+                              noteDaysAgo === opt.days && styles.noteDateChipTextActive,
+                            ]}
+                          >
+                            {opt.label}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+
                     <TextInput
                       style={styles.newNoteInput}
                       value={newClinicalNote}
                       onChangeText={setNewClinicalNote}
-                      placeholder="Escribe una observación clínica (ej: brotando hoja nueva, poda sanitaria realizada...)"
+                      placeholder="Ej: Apliqué jabón potásico en el envés de las hojas, podé hoja seca..."
                       placeholderTextColor="rgba(255, 255, 255, 0.4)"
                       multiline
                     />
@@ -1099,15 +1323,136 @@ export const PlantDetailModal: React.FC<PlantDetailModalProps> = React.memo(({
                         onPress={() => {
                           setIsAddingNote(false);
                           setNewClinicalNote('');
+                          setSelectedPresetId(null);
                         }}
                       >
                         <Text style={styles.cancelNoteText}>Cancelar</Text>
                       </TouchableOpacity>
 
                       <TouchableOpacity style={styles.saveNoteBtn} onPress={handleAddCustomNote}>
-                        <Text style={styles.saveNoteText}>Guardar en bitácora</Text>
+                        <Text style={styles.saveNoteText}>Guardar nota</Text>
                       </TouchableOpacity>
                     </View>
+                  </View>
+                )}
+
+                {/* Sugerencia inteligente de recordatorio tras guardar nota o tratamiento */}
+                {pendingSuggestion && (
+                  <View style={styles.followUpSuggestCard}>
+                    <GlassCardSheen selected={true} />
+                    <View style={styles.followUpSuggestHeader}>
+                      <TreegohIcon name="calendario_agenda" size={16} color="#86EFAC" glow={false} />
+                      <Text style={styles.followUpSuggestTag}>
+                        Seguimiento sugerido · {pendingSuggestion.treatmentLabel}
+                      </Text>
+                    </View>
+                    <Text style={styles.followUpSuggestTitle}>{pendingSuggestion.title}</Text>
+                    <Text style={styles.followUpSuggestBody}>{pendingSuggestion.notes}</Text>
+
+                    <View style={styles.noteDateChipsRow}>
+                      {[3, 5, 7, 10, 14].map(d => (
+                        <TouchableOpacity
+                          key={d}
+                          style={[
+                            styles.noteDateChip,
+                            customFollowUpDays === d && styles.noteDateChipActive,
+                          ]}
+                          onPress={() => {
+                            triggerHaptic();
+                            setCustomFollowUpDays(d);
+                          }}
+                          activeOpacity={0.8}
+                        >
+                          <Text
+                            style={[
+                              styles.noteDateChipText,
+                              customFollowUpDays === d && styles.noteDateChipTextActive,
+                            ]}
+                          >
+                            En {d} días
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+
+                    <View style={styles.followUpActionsRow}>
+                      <TouchableOpacity
+                        style={styles.cancelNoteBtn}
+                        onPress={() => setPendingSuggestion(null)}
+                      >
+                        <Text style={styles.cancelNoteText}>Ahora no</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.followUpConfirmBtn}
+                        onPress={handleConfirmSuggestedReminder}
+                        disabled={isSavingReminder}
+                        activeOpacity={0.85}
+                      >
+                        <TreegohIcon name="calendario_agenda" size={14} color="#0B130E" glow={false} />
+                        <Text style={styles.followUpConfirmBtnText}>
+                          {isSavingReminder
+                            ? 'Vinculando...'
+                            : 'Crear en Agenda y Recordatorios'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                )}
+
+                {/* Recordatorios programados de esta planta */}
+                {plantReminders.length > 0 && (
+                  <View style={styles.plantRemindersBlock}>
+                    <Text style={styles.plantRemindersHeading}>
+                      Seguimientos programados ({plantReminders.filter(r => !r.completed).length})
+                    </Text>
+                    {plantReminders.map(rem => (
+                      <View
+                        key={rem.id}
+                        style={[
+                          styles.plantReminderRowCard,
+                          rem.completed && styles.plantReminderRowDone,
+                        ]}
+                      >
+                        <TouchableOpacity
+                          style={[
+                            styles.reminderCheckCircle,
+                            rem.completed && styles.reminderCheckCircleDone,
+                          ]}
+                          onPress={() => handleToggleReminderDone(rem.id)}
+                          activeOpacity={0.8}
+                        >
+                          {rem.completed && (
+                            <TreegohIcon name="check_verificado" size={12} color="#0B130E" glow={false} />
+                          )}
+                        </TouchableOpacity>
+
+                        <View style={styles.reminderInfoCol}>
+                          <Text
+                            style={[
+                              styles.reminderTitleText,
+                              rem.completed && styles.reminderTitleTextDone,
+                            ]}
+                          >
+                            {rem.title}
+                          </Text>
+                          <Text style={styles.reminderMetaText}>
+                            {formatShortDate(rem.dueDateIso)}
+                            {rem.syncedToCalendar || rem.syncedToReminders
+                              ? ' · Sincronizado con iPhone'
+                              : ' · En Treegoh'}
+                          </Text>
+                        </View>
+
+                        <TouchableOpacity
+                          style={styles.reminderDeleteBtn}
+                          onPress={() => handleDeleteReminderItem(rem.id)}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        >
+                          <TreegohIcon name="menos" size={12} color="rgba(255,255,255,0.45)" glow={false} />
+                        </TouchableOpacity>
+                      </View>
+                    ))}
                   </View>
                 )}
 
@@ -2107,6 +2452,189 @@ const styles = StyleSheet.create({
   galleryThumb: {
     width: '100%',
     height: '100%',
+  },
+  // TRATAMIENTOS Y RECORDATORIOS DE SEGUIMIENTO
+  treatmentChipsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingVertical: 2,
+  },
+  treatmentQuickChip: {
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  treatmentQuickChipSelected: {
+    backgroundColor: 'rgba(134, 239, 172, 0.20)',
+    borderColor: '#86EFAC',
+  },
+  treatmentQuickChipText: {
+    fontFamily: Fonts.light,
+    fontSize: 12.5,
+    fontWeight: '300',
+    color: 'rgba(255, 255, 255, 0.85)',
+  },
+  treatmentQuickChipTextSelected: {
+    fontFamily: Fonts.regular,
+    fontWeight: '400',
+    color: '#86EFAC',
+  },
+  noteDateLabel: {
+    fontFamily: Fonts.light,
+    fontSize: 12,
+    fontWeight: '300',
+    color: 'rgba(255, 255, 255, 0.68)',
+    marginBottom: 4,
+  },
+  noteDateChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+    marginBottom: 8,
+  },
+  noteDateChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  noteDateChipActive: {
+    backgroundColor: '#E6E8C4',
+    borderColor: '#E6E8C4',
+  },
+  noteDateChipText: {
+    fontFamily: Fonts.light,
+    fontSize: 11.5,
+    fontWeight: '300',
+    color: 'rgba(255, 255, 255, 0.78)',
+  },
+  noteDateChipTextActive: {
+    fontFamily: Fonts.regular,
+    fontWeight: '400',
+    color: '#0B130E',
+  },
+  followUpSuggestCard: {
+    backgroundColor: 'rgba(134, 239, 172, 0.10)',
+    borderWidth: 1,
+    borderColor: 'rgba(134, 239, 172, 0.36)',
+    borderRadius: 20,
+    padding: 16,
+    gap: 10,
+    overflow: 'hidden',
+  },
+  followUpSuggestHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  followUpSuggestTag: {
+    fontFamily: Fonts.regular,
+    fontSize: 12,
+    fontWeight: '400',
+    color: '#86EFAC',
+    letterSpacing: 0.2,
+  },
+  followUpSuggestTitle: {
+    fontFamily: Fonts.regular,
+    fontSize: 15,
+    fontWeight: '400',
+    color: '#FFFFFF',
+  },
+  followUpSuggestBody: {
+    fontFamily: Fonts.light,
+    fontSize: 13,
+    fontWeight: '300',
+    color: 'rgba(255, 255, 255, 0.78)',
+    lineHeight: 19,
+  },
+  followUpActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginTop: 4,
+  },
+  followUpConfirmBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: '#86EFAC',
+    borderRadius: 16,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+  },
+  followUpConfirmBtnText: {
+    fontFamily: Fonts.regular,
+    fontSize: 12.5,
+    fontWeight: '400',
+    color: '#0B130E',
+  },
+  plantRemindersBlock: {
+    gap: 8,
+    marginBottom: 4,
+  },
+  plantRemindersHeading: {
+    fontFamily: Fonts.regular,
+    fontSize: 13,
+    fontWeight: '400',
+    color: 'rgba(255, 255, 255, 0.80)',
+    marginBottom: 2,
+  },
+  plantReminderRowCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    borderRadius: 16,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+  },
+  plantReminderRowDone: {
+    opacity: 0.55,
+  },
+  reminderCheckCircle: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1.4,
+    borderColor: '#86EFAC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reminderCheckCircleDone: {
+    backgroundColor: '#86EFAC',
+  },
+  reminderInfoCol: {
+    flex: 1,
+    gap: 2,
+  },
+  reminderTitleText: {
+    fontFamily: Fonts.regular,
+    fontSize: 13.5,
+    fontWeight: '400',
+    color: '#FFFFFF',
+  },
+  reminderTitleTextDone: {
+    textDecorationLine: 'line-through',
+    color: 'rgba(255, 255, 255, 0.6)',
+  },
+  reminderMetaText: {
+    fontFamily: Fonts.light,
+    fontSize: 11.5,
+    fontWeight: '300',
+    color: 'rgba(255, 255, 255, 0.60)',
+  },
+  reminderDeleteBtn: {
+    padding: 4,
   },
   // SYSTEM ACTIONS
   systemActionsSection: {

@@ -79,6 +79,8 @@ export type PlantClinicalEventType =
   | 'poda'
   | 'limpieza'
   | 'diagnostico'
+  | 'tratamiento'
+  | 'nota'
   | 'foto'
   | 'adopcion'
   | 'correccion_especie';

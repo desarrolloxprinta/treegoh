@@ -20,11 +20,33 @@ import {
 } from './botanicalEncyclopediaService';
 
 export interface AssistantAction {
-  type: 'water_all_in_space' | 'water_plant' | 'summary_status';
+  type:
+    | 'water_all_in_space'
+    | 'water_plant'
+    | 'summary_status'
+    | 'add_plant_note'
+    | 'create_reminder'
+    | 'add_plant_to_space'
+    | 'toggle_alarm';
   spaceName?: string;
   plantId?: string;
   plantName?: string;
   count?: number;
+  noteText?: string;
+  dateIso?: string;
+  treatmentTag?: string;
+  reminderTitle?: string;
+  reminderNotes?: string;
+  dueDateIso?: string;
+  daysFromNow?: number;
+  commonName?: string;
+  scientificName?: string;
+  wateringIntervalDays?: number;
+  isPetSafe?: boolean;
+  alarmIdOrType?: string;
+  alarmEnabled?: boolean;
+  alarmHour?: number;
+  alarmMinute?: number;
 }
 
 export interface AssistantMessage {
@@ -34,6 +56,7 @@ export interface AssistantMessage {
   mood?: 'neutral' | 'happy' | 'thirsty' | 'warning' | 'listening' | 'curious';
   timestamp: string;
   action?: AssistantAction;
+  actions?: AssistantAction[];
   suggestedFollowUps?: string[];
   imageUri?: string;
   isVoiceNote?: boolean;
@@ -113,6 +136,38 @@ export interface AssistantSanctuaryContext {
   bioclimaticZone?: string;
   experienceLevel?: string;
   goals?: string[];
+  deviceNowIso?: string;
+  deviceLocalDateLabel?: string;
+  deviceTimezone?: string;
+  devicePlatform?: string;
+  locationCoords?: {
+    latitude?: number;
+    longitude?: number;
+    altitudeMeters?: number;
+    floorOrApt?: string;
+  };
+  plantReminders?: Array<{
+    id: string;
+    plantName: string;
+    title: string;
+    dueDateIso: string;
+    completed: boolean;
+    syncedToCalendar?: boolean;
+    syncedToReminders?: boolean;
+  }>;
+  iosAlarms?: Array<{
+    id: string;
+    type: string;
+    title: string;
+    timeLabel: string;
+    enabled: boolean;
+  }>;
+  deviceAgenda?: {
+    calendarEvents: Array<{ title: string; startIso: string }>;
+    appleReminders: Array<{ title: string; dueIso: string }>;
+    calendarAuthorized?: boolean;
+    remindersAuthorized?: boolean;
+  };
 }
 
 export interface AssistantQueryOptions {
@@ -124,6 +179,7 @@ export interface AssistantQueryOptions {
     base64: string;
     mimeType?: string;
   };
+  isVoiceInteraction?: boolean;
 }
 
 const EMOJI_STRIP_REGEX =
@@ -294,50 +350,149 @@ function detectUserIntentAction(
   return undefined;
 }
 
+function parseFlexibleDueDate(rawVal: string): { dueDateIso: string; daysFromNow?: number } {
+  const clean = (rawVal || '').trim();
+  const numDays = Number(clean);
+  if (clean.length > 0 && !isNaN(numDays) && numDays >= 0 && numDays <= 365) {
+    const due = new Date(Date.now() + numDays * 86400000);
+    due.setHours(10, 0, 0, 0);
+    return { dueDateIso: due.toISOString(), daysFromNow: numDays };
+  }
+  const isoMatch = clean.match(/\d{4}-\d{2}-\d{2}/);
+  if (isoMatch) {
+    const d = new Date(`${isoMatch[0]}T10:00:00`);
+    if (!isNaN(d.getTime())) {
+      return { dueDateIso: d.toISOString() };
+    }
+  }
+  const fallback = new Date(Date.now() + 5 * 86400000);
+  fallback.setHours(10, 0, 0, 0);
+  return { dueDateIso: fallback.toISOString(), daysFromNow: 5 };
+}
+
 /**
- * Extrae una directiva silenciosa [[ACTION:...]] si el modelo decidió ejecutar una acción en la app
+ * Extrae una o varias directivas silenciosas [[ACTION:...]] emitidas por el asistente multifuncional
  */
 function extractActionDirectiveAndCleanText(
   rawText: string,
   context: AssistantSanctuaryContext,
   fallbackAction?: AssistantAction
-): { text: string; action?: AssistantAction } {
-  let action: AssistantAction | undefined = fallbackAction;
+): { text: string; action?: AssistantAction; actions: AssistantAction[] } {
+  const actions: AssistantAction[] = [];
   let cleaned = rawText;
+
+  const findPlant = (token: string) => {
+    const tNorm = normalizeAccents(token);
+    if (!tNorm) return undefined;
+    return context.plantsSummary.find(
+      p =>
+        p.id === token ||
+        normalizeAccents(p.commonName) === tNorm ||
+        (p.nickname && normalizeAccents(p.nickname) === tNorm) ||
+        normalizeAccents(p.commonName).includes(tNorm) ||
+        tNorm.includes(normalizeAccents(p.commonName))
+    );
+  };
 
   const directiveRegex = /\[\[ACTION:([a-z_]+)(?:\|([^\]]+))?\]\]/gi;
   let match: RegExpExecArray | null;
   while ((match = directiveRegex.exec(rawText)) !== null) {
-    const actionType = (match[1] || '').trim();
-    const arg = (match[2] || '').trim();
+    const actionType = (match[1] || '').trim().toLowerCase();
+    const rawArgs = (match[2] || '').trim();
+    const parts = rawArgs.split('|').map(p => p.trim());
 
-    if (actionType === 'water_plant' && arg) {
-      const found = context.plantsSummary.find(
-        p =>
-          p.id === arg ||
-          normalizeAccents(p.commonName) === normalizeAccents(arg) ||
-          (p.nickname && normalizeAccents(p.nickname) === normalizeAccents(arg))
-      );
+    if (actionType === 'water_plant' && parts[0]) {
+      const found = findPlant(parts[0]);
       if (found?.id) {
-        action = {
+        actions.push({
           type: 'water_plant',
           plantId: found.id,
           plantName: found.commonName,
           spaceName: found.spaceName,
-        };
+        });
       }
     } else if (actionType === 'water_all_in_space') {
-      const targetSpace = arg || context.activeSpaceName;
-      action = {
+      actions.push({
         type: 'water_all_in_space',
-        spaceName: targetSpace,
-      };
+        spaceName: parts[0] || context.activeSpaceName,
+      });
+    } else if (actionType === 'add_plant_note' && parts[0] && parts[1]) {
+      const found = findPlant(parts[0]);
+      const rawDate = parts[2] || '';
+      const isoDateMatch = rawDate.match(/\d{4}-\d{2}-\d{2}/);
+      const parsedDateIso = isoDateMatch
+        ? new Date(`${isoDateMatch[0]}T12:00:00`).toISOString()
+        : new Date().toISOString();
+
+      if (found) {
+        actions.push({
+          type: 'add_plant_note',
+          plantId: found.id,
+          plantName: found.commonName,
+          spaceName: found.spaceName,
+          noteText: parts[1],
+          dateIso: parsedDateIso,
+        });
+      }
+    } else if (actionType === 'create_reminder' && parts.length >= 2) {
+      const targetPlant = parts[0] && parts[0].toLowerCase() !== 'general' ? findPlant(parts[0]) : undefined;
+      const title = parts[1] || 'Seguimiento botánico';
+      const dueParsed = parseFlexibleDueDate(parts[2] || '5');
+      const notes = parts[3] || title;
+      actions.push({
+        type: 'create_reminder',
+        plantId: targetPlant?.id,
+        plantName: targetPlant?.commonName || (parts[0] !== 'general' ? parts[0] : 'Santuario'),
+        spaceName: targetPlant?.spaceName || context.activeSpaceName,
+        reminderTitle: title,
+        reminderNotes: notes,
+        dueDateIso: dueParsed.dueDateIso,
+        daysFromNow: dueParsed.daysFromNow,
+      });
+    } else if (actionType === 'add_plant_to_space' && parts[0] && parts[1]) {
+      const spaceName = parts[0] || context.activeSpaceName;
+      const commonName = parts[1];
+      const scientificName = parts[2] || commonName;
+      const wateringDays = Math.max(1, Math.min(45, Number(parts[3]) || 7));
+      const petToken = normalizeAccents(parts[4] || '');
+      const isPetSafe =
+        petToken === 'si' || petToken === 'true' || petToken === 'segura' || petToken === 'yes';
+      actions.push({
+        type: 'add_plant_to_space',
+        spaceName,
+        commonName,
+        scientificName,
+        plantName: commonName,
+        wateringIntervalDays: wateringDays,
+        isPetSafe,
+      });
+    } else if (actionType === 'toggle_alarm' && parts[0]) {
+      const enabledToken = normalizeAccents(parts[1] || 'on');
+      const enabled = !(enabledToken === 'off' || enabledToken === 'false' || enabledToken === 'desactivar');
+      let alarmHour: number | undefined;
+      let alarmMinute: number | undefined;
+      const timeMatch = (parts[2] || '').match(/(\d{1,2}):(\d{2})/);
+      if (timeMatch) {
+        alarmHour = Math.max(0, Math.min(23, parseInt(timeMatch[1], 10)));
+        alarmMinute = Math.max(0, Math.min(59, parseInt(timeMatch[2], 10)));
+      }
+      actions.push({
+        type: 'toggle_alarm',
+        alarmIdOrType: parts[0],
+        alarmEnabled: enabled,
+        alarmHour,
+        alarmMinute,
+      });
     } else if (actionType === 'summary_status') {
-      action = {
+      actions.push({
         type: 'summary_status',
         spaceName: context.activeSpaceName,
-      };
+      });
     }
+  }
+
+  if (actions.length === 0 && fallbackAction) {
+    actions.push(fallbackAction);
   }
 
   cleaned = cleaned
@@ -360,7 +515,7 @@ function extractActionDirectiveAndCleanText(
     }
   }
 
-  return { text: cleaned, action };
+  return { text: cleaned, action: actions[0], actions };
 }
 
 function inferMoodFromText(
@@ -532,6 +687,7 @@ export async function queryBotanicalAssistant(
   text: string;
   mood: 'neutral' | 'happy' | 'thirsty' | 'warning' | 'listening' | 'curious';
   action?: AssistantAction;
+  actions?: AssistantAction[];
   suggestedFollowUps: string[];
 }> {
   const context: AssistantSanctuaryContext = Array.isArray(arg2)
@@ -774,35 +930,105 @@ export async function queryBotanicalAssistant(
   if (context.bioclimaticZone) environmentMetaParts.push(`zona: ${context.bioclimaticZone}`);
   if (context.waterHardness) environmentMetaParts.push(`agua del grifo: ${context.waterHardness}`);
   if (context.experienceLevel) environmentMetaParts.push(`experiencia: ${context.experienceLevel}`);
+  if (context.locationCoords?.latitude && context.locationCoords?.longitude) {
+    environmentMetaParts.push(
+      `GPS: ${context.locationCoords.latitude.toFixed(3)}, ${context.locationCoords.longitude.toFixed(3)}${
+        context.locationCoords.floorOrApt ? ` (${context.locationCoords.floorOrApt})` : ''
+      }`
+    );
+  }
   const envMetaLine =
     environmentMetaParts.length > 0 ? `- Perfil local: ${environmentMetaParts.join(' | ')}.` : '';
 
-  const systemInstructions = `Eres Treegoh, el experto botánico personal de ${context.userName}. Hablas en español natural, con criterio profundo, calidez humana y fluidez real — como un botánico de confianza que escucha con atención y responde exactamente a lo que le preguntan.
+  const deviceLine = context.deviceLocalDateLabel
+    ? `- Dispositivo y reloj actual: ${context.deviceLocalDateLabel}${
+        context.deviceTimezone ? ` (${context.deviceTimezone})` : ''
+      }${context.devicePlatform ? ` · ${context.devicePlatform}` : ''}.`
+    : `- Fecha actual: ${new Date().toISOString().slice(0, 10)}.`;
 
-CONTEXTO DEL SANTUARIO (disponible en segundo plano — menciónalo SOLO cuando sea relevante para la consulta):
+  const pendingPlantReminders = (context.plantReminders || []).filter(r => !r.completed);
+  const remindersBlock =
+    pendingPlantReminders.length > 0
+      ? pendingPlantReminders
+          .slice(0, 12)
+          .map(
+            r =>
+              `- [${r.dueDateIso.slice(0, 10)}] ${r.title} (planta: ${r.plantName}${
+                r.syncedToCalendar || r.syncedToReminders ? ', sincronizado con iPhone' : ''
+              })`
+          )
+          .join('\n')
+      : 'Sin recordatorios de tratamiento pendientes.';
+
+  const alarmsBlock =
+    context.iosAlarms && context.iosAlarms.length > 0
+      ? context.iosAlarms
+          .map(a => `- [ID:${a.id} / tipo:${a.type}] ${a.title} · ${a.timeLabel} · ${a.enabled ? 'ACTIVA' : 'desactivada'}`)
+          .join('\n')
+      : 'Sin alarmas cargadas.';
+
+  const phoneAgendaLines: string[] = [];
+  if (context.deviceAgenda?.calendarEvents?.length) {
+    context.deviceAgenda.calendarEvents.slice(0, 8).forEach(ev => {
+      phoneAgendaLines.push(`- [Calendario iPhone ${ev.startIso.slice(0, 16)}] ${ev.title}`);
+    });
+  }
+  if (context.deviceAgenda?.appleReminders?.length) {
+    context.deviceAgenda.appleReminders.slice(0, 8).forEach(rem => {
+      phoneAgendaLines.push(`- [Recordatorios Apple ${rem.dueIso ? rem.dueIso.slice(0, 10) : 'sin fecha'}] ${rem.title}`);
+    });
+  }
+  const phoneAgendaBlock =
+    phoneAgendaLines.length > 0
+      ? `\n- Agenda del teléfono (próximos 14 días):\n${phoneAgendaLines.join('\n')}`
+      : '';
+
+  const isVoiceMode = Boolean(options?.isVoiceInteraction || options?.audioInput?.base64);
+
+  const styleSection = isVoiceMode
+    ? `MODO CONVERSACIÓN HABLADA (MUY IMPORTANTE — ESTA RESPUESTA SE ESCUCHARÁ EN VOZ ALTA):
+   - Habla exactamente como un amigo botánico real enviando una nota de voz cálida, natural y segura de sí misma. NUNCA suenes como alguien leyendo una ficha técnica o un manual.
+   - PROHIBIDO usar viñetas (•, -, *), listas numeradas (1., 2., 3.), encabezados (#), negritas (**), paréntesis, barras (/) ni etiquetas con dos puntos como "Aplicación:", "Tratamiento:", "Frecuencia:", "Dosis:", "Importante:" o "Paso 1:".
+   - Redacta SIEMPRE en prosa hablada continua y fluida, hilando las ideas con conectores humanos ("Mira, para aplicar el jabón potásico...", "Lo ideal es hacerlo al atardecer...", "Luego, a los cinco días, le das otra pasada...", "Y un detalle importante es que...").
+   - Escribe las medidas y rangos como se dicen al hablar ("diez mililitros por litro de agua", "entre cinco y siete días", "por la parte de abajo de las hojas"), usando comas y puntos con ritmo natural para que la voz respire como una persona real.
+   - CERO emojis y CERO frases vacías de relleno ("Excelente pregunta", "Como asistente botánico...").`
+    : `ESTILO CONVERSACIONAL NATURAL (TEXTO FLUIDO Y CERCANO):
+   - Habla como una persona experta y cercana, no como una ficha fría. Evita estructuras mecánicas de "Aplicación: ... / Frecuencia: ... / Tratamiento: ..." salvo que el usuario pida explícitamente un listado o tabla.
+   - Redacta en párrafos naturales, cálidos y claros; usa **negritas** con mucha sobriedad y viñetas solo si realmente ayudan a comparar varias especies o pasos.
+   - NO menciones "luz artificial", "bombillas de casa" ni "es de noche" salvo que el usuario haya preguntado por iluminación artificial.
+   - NO uses listas mecánicas repetitivas ni abras con frases vacías ("Excelente pregunta", "Como asistente botánico...").
+   - CERO emojis.`;
+
+  const systemInstructions = `Eres Treegoh, el asistente botánico personal y multifuncional de ${context.userName}. Hablas en español natural, con criterio profundo, calidez humana y fluidez real — integrado con toda la app y con el teléfono del usuario (clima, ubicación, espacios, plantas, notas clínicas, recordatorios, Calendario de iPhone, Apple Recordatorios y alarmas).
+
+CONTEXTO COMPLETO DEL SANTUARIO Y TELÉFONO (disponible en segundo plano — menciónalo SOLO cuando sea relevante para la consulta):
 - Usuario: ${context.userName} (${context.city}). ${petInfo}
+${deviceLine}
 ${weatherLine ? `${weatherLine}\n` : ''}${envMetaLine ? `${envMetaLine}\n` : ''}- Espacios del hogar (${context.spacesSummary?.length || context.spacesCount}):
 ${spacesInfo}
 - Plantas registradas (${context.plantsCount}):
-${plantsInfo}${groundingContext}
+${plantsInfo}
+- Recordatorios de seguimiento en Treegoh (${pendingPlantReminders.length}):
+${remindersBlock}
+- Alarmas circadianas configuradas:
+${alarmsBlock}${phoneAgendaBlock}${groundingContext}
 
 PRINCIPIOS DE RESPUESTA ORGÁNICA, PROFUNDA Y FLUIDA:
 1. ADÁPTATE EXACTAMENTE A LA INTENCIÓN, FORMATO Y EXTENSIÓN DE LA CONSULTA:
-   - Si el usuario te da varias instrucciones, contexto detallado, menciona varias plantas o graba un audio largo, responde a **todos y cada uno de los puntos** que planteó, con orden, profundidad y sin resumir ni omitir nada.
-   - Si adjunta una **fotografía**, observa con rigor botánico los detalles visibles reales (especie, turgencia, manchas, clorosis, necrosis, plagas, sustrato, maceta, drenaje o ubicación) y conéctalo con la conversación previa y el contexto real del santuario. No inventes síntomas que no se vean en la imagen.
-   - Si hace una pregunta directa y puntual, responde de forma ágil y clara sin alargarte con información que no pidió.
-   - Si describe un problema (hojas amarillas, caída, hongos, plagas, trasplante, poda, abono, riego, esquejes), razona sobre la causa real diferenciando hipótesis (ej. exceso vs. falta de agua, dureza del agua, corrientes, sustrato compacto) y ofrece pasos prácticos y precisos para esa especie concreta.
-   - Si pregunta por sus propias plantas o espacios, utiliza los datos exactos de su inventario (sustrato, último riego, alertas, microclima de esa estancia concreta y clima exterior si influye). Si pregunta algo general de botánica o sobre otra planta, responde sobre eso sin recitar su inventario.
-2. CERO COLETILLAS NI RESPUESTAS ROBÓTICAS:
-   - NO menciones "luz artificial", "bombillas de casa" ni "es de noche" salvo que el usuario haya preguntado explícitamente sobre iluminación artificial o lámparas de cultivo.
-   - NO uses listas mecánicas repetitivas (como repetir siempre "palillo de madera, papel absorbente, canela") a menos que un consejo concreto sea realmente el más útil para ese caso específico.
-   - NO abras con frases vacías de relleno ("Excelente pregunta", "Como asistente botánico...", "Qué gusto saludarte"). Entra directo en materia con tono cercano y natural.
-   - CERO emojis.
-   - Usa **negritas** con sobriedad para destacar ideas clave y listas numeradas o viñetas (•) solo cuando faciliten la lectura de varios pasos o especies.
-3. ACCIONES EN LA APP (únicamente cuando el usuario confirme o pida explícitamente actualizar un riego):
-   - Si el usuario dice que ya regó una planta concreta de su inventario (o pide marcarla regada), confirma con naturalidad y añade en una última línea aparte: [[ACTION:water_plant|ID_DE_LA_PLANTA]]
-   - Si dice que ya regó todas las plantas de un espacio, confirma y añade en una última línea aparte: [[ACTION:water_all_in_space|NOMBRE_DEL_ESPACIO]]
-   - En cualquier otra conversación, NO incluyas ninguna etiqueta [[ACTION:...]].`;
+   - Si el usuario te da varias instrucciones, menciona varias plantas o graba un audio largo, responde a **todos y cada uno de los puntos** con orden, profundidad y sin resumir ni omitir nada.
+   - Si adjunta una fotografía, observa con rigor botánico los detalles visibles reales (especie, turgencia, manchas, clorosis, necrosis, plagas, sustrato, maceta) y conéctalo con la conversación previa y el santuario.
+   - Si describe un tratamiento aplicado (ej. jabón potásico, aceite de neem, fungicida, poda, abono) sobre una planta, guarda la nota y sugiere o programa el seguimiento óptimo según el ciclo del tratamiento.
+   - Si pregunta por su agenda, recordatorios, alarmas, clima o ubicación, consulta y responde con los datos reales que tienes arriba.
+2. ${styleSection}
+3. ACCIONES MULTIFUNCIONALES DE LA APP (emite UNA O VARIAS líneas al final de tu respuesta SOLO cuando el usuario pida o confirme ejecutar la acción; jamás las muestres explicadas como código):
+   - Marcar una planta regada: [[ACTION:water_plant|ID_DE_LA_PLANTA]]
+   - Marcar todas las plantas de un espacio regadas: [[ACTION:water_all_in_space|NOMBRE_DEL_ESPACIO]]
+   - Añadir nota o tratamiento a la bitácora de una planta (usa fecha YYYY-MM-DD real si indicó "ayer", "el martes", etc.): [[ACTION:add_plant_note|ID_DE_LA_PLANTA|TEXTO_CONCISO_DE_LA_NOTA|YYYY-MM-DD]]
+   - Crear recordatorio vinculado a Treegoh + Calendario iPhone + Recordatorios Apple (DAYS_OR_DATE puede ser número de días como 5 o fecha YYYY-MM-DD): [[ACTION:create_reminder|ID_DE_LA_PLANTA_O_general|TITULO_CORTO|DAYS_OR_YYYY-MM-DD|DETALLE_DEL_SEGUIMIENTO]]
+   - Añadir una planta nueva a un espacio (especialmente cuando el usuario manda una FOTO de su planta y pide agregarla a un espacio como Salón, Terraza, Dormitorio, etc.): [[ACTION:add_plant_to_space|NOMBRE_DEL_ESPACIO|NOMBRE_COMUN|NOMBRE_CIENTIFICO|DIAS_RIEGO|si_o_no_MASCOTAS]]
+   - Activar, desactivar o cambiar hora de una alarma circadiana: [[ACTION:toggle_alarm|ID_O_TIPO_ALARMA|on_o_off|HH:MM_OPCIONAL]]
+   - Si el usuario combina varias acciones (ej. "anota que ayer apliqué jabón potásico a mi Monstera y recuérdame repetirlo en 5 días"), emite AMBAS líneas [[ACTION:...]] al final de tu respuesta.
+   - Si el usuario solo informa de un tratamiento (ej. "anota que hoy le puse jabón potásico a la Monstera") sin pedir recordatorio aún, ejecuta [[ACTION:add_plant_note|...]] y pregúntale con naturalidad si quiere que le programes el recordatorio de seguimiento en su Calendario y Recordatorios de iPhone en los días recomendados.`;
 
   // Normalizar historial (últimos 16 mensajes con presupuesto amplio de ~24.000 caracteres para hilos largos)
   const rawHistorySlice = history
@@ -929,7 +1155,7 @@ PRINCIPIOS DE RESPUESTA ORGÁNICA, PROFUNDA Y FLUIDA:
         const bodyPayload: Record<string, any> = {
           model,
           messages: chatMessages,
-          temperature: 0.62,
+          temperature: isVoiceMode ? 0.72 : 0.62,
           max_tokens: isGemini25 ? 4096 : 3000,
         };
         // Limitar presupuesto de tokens de pensamiento interno en Gemini 2.5 para respuestas rápidas sin truncamiento
@@ -956,7 +1182,7 @@ PRINCIPIOS DE RESPUESTA ORGÁNICA, PROFUNDA Y FLUIDA:
         const data = await response.json();
         const rawContent = data?.choices?.[0]?.message?.content;
         if (typeof rawContent === 'string' && rawContent.trim().length > 0) {
-          const { text, action } = extractActionDirectiveAndCleanText(
+          const { text, action, actions } = extractActionDirectiveAndCleanText(
             rawContent,
             context,
             detectedAction
@@ -966,6 +1192,7 @@ PRINCIPIOS DE RESPUESTA ORGÁNICA, PROFUNDA Y FLUIDA:
               text,
               mood: inferMoodFromText(text, action),
               action,
+              actions,
               suggestedFollowUps: [],
             };
           }

@@ -69,6 +69,86 @@ if File.exist?(voice_src_file) && Dir.exist?(main_app_dir)
 end
 
 # ------------------------------------------------------------------------------
+# 1B. Inyección del shader Metal nativo de fondo (TreegohMeshShaderView.m)
+# ------------------------------------------------------------------------------
+mesh_src_file = File.join(native_src_dir, 'TreegohMeshShaderView.m')
+if File.exist?(mesh_src_file) && Dir.exist?(main_app_dir)
+  mesh_dest_file = File.join(main_app_dir, 'TreegohMeshShaderView.m')
+  FileUtils.cp(mesh_src_file, mesh_dest_file)
+
+  main_group = project.main_group.find_subpath('Treegoh', true)
+  group_real_dir = main_group.real_path
+  rel_mesh_path = Pathname.new(mesh_dest_file).relative_path_from(group_real_dir).to_s
+
+  existing_mesh_ref = main_target.source_build_phase.files.find do |bf|
+    bf.file_ref && bf.file_ref.path && bf.file_ref.path.end_with?('TreegohMeshShaderView.m')
+  end
+
+  if existing_mesh_ref && existing_mesh_ref.file_ref
+    existing_mesh_ref.file_ref.path = rel_mesh_path
+    puts "[TreegohMesh] Ruta de TreegohMeshShaderView.m verificada: #{rel_mesh_path}."
+  else
+    mesh_file_ref = main_group.new_file(rel_mesh_path)
+    main_target.source_build_phase.add_file_reference(mesh_file_ref, true)
+    puts "[TreegohMesh] Shader Metal nativo inyectado en target Treegoh: #{rel_mesh_path}."
+  end
+
+  ['Metal.framework', 'MetalKit.framework'].each do |fw_name|
+    has_fw = main_target.frameworks_build_phase.files.any? do |bf|
+      bf.file_ref && bf.file_ref.name == fw_name
+    end
+    unless has_fw
+      fw_ref = project.frameworks_group.new_reference("System/Library/Frameworks/#{fw_name}")
+      fw_ref.name = fw_name
+      fw_ref.source_tree = 'SDKROOT'
+      main_target.frameworks_build_phase.add_file_reference(fw_ref, true)
+    end
+  end
+
+  project.save
+end
+
+# ------------------------------------------------------------------------------
+# 1C. Inyección del puente nativo de Calendario y Recordatorios (TreegohCalendarBridge.m)
+# ------------------------------------------------------------------------------
+cal_src_file = File.join(native_src_dir, 'TreegohCalendarBridge.m')
+if File.exist?(cal_src_file) && Dir.exist?(main_app_dir)
+  cal_dest_file = File.join(main_app_dir, 'TreegohCalendarBridge.m')
+  FileUtils.cp(cal_src_file, cal_dest_file)
+
+  main_group = project.main_group.find_subpath('Treegoh', true)
+  group_real_dir = main_group.real_path
+  rel_cal_path = Pathname.new(cal_dest_file).relative_path_from(group_real_dir).to_s
+
+  existing_cal_ref = main_target.source_build_phase.files.find do |bf|
+    bf.file_ref && bf.file_ref.path && bf.file_ref.path.end_with?('TreegohCalendarBridge.m')
+  end
+
+  if existing_cal_ref && existing_cal_ref.file_ref
+    existing_cal_ref.file_ref.path = rel_cal_path
+    puts "[TreegohCalendar] Ruta de TreegohCalendarBridge.m verificada: #{rel_cal_path}."
+  else
+    cal_file_ref = main_group.new_file(rel_cal_path)
+    main_target.source_build_phase.add_file_reference(cal_file_ref, true)
+    puts "[TreegohCalendar] Puente EventKit/Notifications inyectado en target Treegoh: #{rel_cal_path}."
+  end
+
+  ['EventKit.framework', 'UserNotifications.framework'].each do |fw_name|
+    has_fw = main_target.frameworks_build_phase.files.any? do |bf|
+      bf.file_ref && bf.file_ref.name == fw_name
+    end
+    unless has_fw
+      fw_ref = project.frameworks_group.new_reference("System/Library/Frameworks/#{fw_name}")
+      fw_ref.name = fw_name
+      fw_ref.source_tree = 'SDKROOT'
+      main_target.frameworks_build_phase.add_file_reference(fw_ref, true)
+    end
+  end
+
+  project.save
+end
+
+# ------------------------------------------------------------------------------
 # 2. Inyección del target nativo TreegohWidgetExtension (iOS WidgetKit)
 # ------------------------------------------------------------------------------
 FileUtils.mkdir_p(widget_dest_dir)

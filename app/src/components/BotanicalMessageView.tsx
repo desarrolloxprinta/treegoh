@@ -432,47 +432,75 @@ export const BotanicalMessageView: React.FC<BotanicalMessageViewProps> = React.m
         </View>
       )}
 
-      {/* Pie de acciones fluido: Píldora de acción sincronizada + botón opcional "Escuchar respuesta" en modo texto */}
-      {(message.action || (!isVoiceNote && onPlayVoice)) && (
-        <View style={styles.editorialFooterRow}>
-          {message.action && (
-            <View style={styles.cashAppWhitePill}>
-              <TreegohIcon name="check_verificado" size={14} color="#090B0E" glow={false} />
-              <Text style={styles.cashAppWhitePillText}>
-                {message.action.type === 'water_all_in_space'
-                  ? `Riego aplicado · ${message.action.spaceName || 'Santuario'}`
-                  : 'Acción sincronizada'}
-              </Text>
-            </View>
-          )}
+      {/* Pie de acciones fluido: Píldoras de acciones sincronizadas + botón opcional "Escuchar respuesta" en modo texto */}
+      {(() => {
+        const executedActions =
+          message.actions && message.actions.length > 0
+            ? message.actions
+            : message.action
+            ? [message.action]
+            : [];
+        if (executedActions.length === 0 && (isVoiceNote || !onPlayVoice)) {
+          return null;
+        }
+        const getActionPillLabel = (act: NonNullable<AssistantMessage['action']>) => {
+          switch (act.type) {
+            case 'water_all_in_space':
+              return `Riego aplicado · ${act.spaceName || 'Santuario'}`;
+            case 'water_plant':
+              return `Regada · ${act.plantName || 'Planta'}`;
+            case 'add_plant_note':
+              return `Nota guardada · ${act.plantName || 'Bitácora'}`;
+            case 'create_reminder':
+              return `Recordatorio · ${act.reminderTitle || 'Agenda iPhone'}`;
+            case 'add_plant_to_space':
+              return `Añadida · ${act.commonName || 'Planta'} (${act.spaceName || 'Santuario'})`;
+            case 'toggle_alarm':
+              return `Alarma ${act.alarmEnabled ? 'activada' : 'pausada'}`;
+            default:
+              return 'Acción sincronizada';
+          }
+        };
 
-          {!isVoiceNote && onPlayVoice && (
-            <TouchableOpacity
-              style={[
-                styles.voiceEditorialPill,
-                isSpeakingThis && styles.voiceEditorialPillActive,
-              ]}
-              onPress={() => onPlayVoice(message.text, message.id)}
-              activeOpacity={0.8}
-            >
-              <TreegohIcon
-                name="voz_botanica"
-                size={14}
-                color={isSpeakingThis ? '#090B0E' : '#FFFFFF'}
-                glow={isSpeakingThis}
-              />
-              <Text
+        return (
+          <View style={styles.editorialFooterRow}>
+            {executedActions.map((act, aIdx) => (
+              <View key={`act_${aIdx}_${act.type}`} style={styles.cashAppWhitePill}>
+                <TreegohIcon name="check_verificado" size={14} color="#090B0E" glow={false} />
+                <Text style={styles.cashAppWhitePillText} numberOfLines={1}>
+                  {getActionPillLabel(act)}
+                </Text>
+              </View>
+            ))}
+
+            {!isVoiceNote && onPlayVoice && (
+              <TouchableOpacity
                 style={[
-                  styles.voiceEditorialPillText,
-                  isSpeakingThis && styles.voiceEditorialPillTextActive,
+                  styles.voiceEditorialPill,
+                  isSpeakingThis && styles.voiceEditorialPillActive,
                 ]}
+                onPress={() => onPlayVoice(message.text, message.id)}
+                activeOpacity={0.8}
               >
-                {isSpeakingThis ? 'Detener voz' : 'Escuchar respuesta'}
-              </Text>
-            </TouchableOpacity>
-          )}
-        </View>
-      )}
+                <TreegohIcon
+                  name="voz_botanica"
+                  size={14}
+                  color={isSpeakingThis ? '#090B0E' : '#FFFFFF'}
+                  glow={isSpeakingThis}
+                />
+                <Text
+                  style={[
+                    styles.voiceEditorialPillText,
+                    isSpeakingThis && styles.voiceEditorialPillTextActive,
+                  ]}
+                >
+                  {isSpeakingThis ? 'Detener voz' : 'Escuchar respuesta'}
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        );
+      })()}
     </Animated.View>
   );
 });
