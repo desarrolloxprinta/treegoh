@@ -121,11 +121,13 @@ const NAVIGATION_TABS: NavTabItem[] = [
 interface SanctuaryHomeScreenProps {
   onboardingData: OnboardingState;
   onResetForTest?: () => void;
+  onReady?: () => void;
 }
 
 export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
   onboardingData,
   onResetForTest,
+  onReady,
 }) => {
   const insets = useSafeAreaInsets();
   const safeTop = Math.max(insets.top, Platform.OS === 'ios' ? 52 : StatusBar.currentHeight || 24);
@@ -206,15 +208,61 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
   // Clima en vivo obtenido de la ubicación del santuario o coordenadas nativas
   const [liveWeather, setLiveWeather] = useState<WeatherData | null>(null);
 
+  // Coordinación de carga completa (plantas persistidas + clima inicial + primer frame GPU del fondo)
+  const bootReadinessRef = useRef({
+    plants: false,
+    weather: false,
+    background: false,
+    notified: false,
+  });
+  const onReadyRef = useRef(onReady);
+  useEffect(() => {
+    onReadyRef.current = onReady;
+  }, [onReady]);
+
+  const checkAndNotifyReady = useCallback(() => {
+    const r = bootReadinessRef.current;
+    if (!r.notified && r.plants && r.weather && r.background) {
+      r.notified = true;
+      requestAnimationFrame(() => {
+        onReadyRef.current?.();
+      });
+    }
+  }, []);
+
+  const handleBackgroundReady = useCallback(() => {
+    bootReadinessRef.current.background = true;
+    checkAndNotifyReady();
+  }, [checkAndNotifyReady]);
+
   useEffect(() => {
     let isMounted = true;
-    fetchLiveWeather(onboardingData?.location?.city || onboardingData?.location).then(data => {
-      if (isMounted) setLiveWeather(data);
-    });
+    // Margen máximo de 1.5s para el clima inicial para no retener el splash sin red
+    const weatherGuard = setTimeout(() => {
+      if (isMounted && !bootReadinessRef.current.weather) {
+        bootReadinessRef.current.weather = true;
+        checkAndNotifyReady();
+      }
+    }, 1500);
+
+    fetchLiveWeather(onboardingData?.location?.city || onboardingData?.location)
+      .then(data => {
+        if (isMounted) setLiveWeather(data);
+      })
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(weatherGuard);
+        if (isMounted) {
+          bootReadinessRef.current.weather = true;
+          checkAndNotifyReady();
+        }
+      });
+
     return () => {
       isMounted = false;
+      clearTimeout(weatherGuard);
     };
-  }, [onboardingData?.location]);
+  }, [onboardingData?.location, checkAndNotifyReady]);
 
   // Animación viva de radar ping para el dot de atención prioritaria
   const alertDotPulseAnim = useRef(new Animated.Value(0)).current;
@@ -967,15 +1015,25 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
 
   // Carga inicial de plantas persistidas en almacenamiento local
   useEffect(() => {
+    let isMounted = true;
     (async () => {
       try {
         const persisted = await loadPersistedPlantsBySpace<UserPlant>();
-        if (persisted && typeof persisted === 'object' && Object.keys(persisted).length > 0) {
+        if (isMounted && persisted && typeof persisted === 'object' && Object.keys(persisted).length > 0) {
           setPlantsBySpace(persisted);
         }
-      } catch (_e) {}
+      } catch (_e) {
+      } finally {
+        if (isMounted) {
+          bootReadinessRef.current.plants = true;
+          checkAndNotifyReady();
+        }
+      }
     })();
-  }, []);
+    return () => {
+      isMounted = false;
+    };
+  }, [checkAndNotifyReady]);
 
   const currentSpacePlants = plantsBySpace[activeSpace?.name] || [];
 
@@ -4690,6 +4748,7 @@ export const SanctuaryHomeScreen: React.FC<SanctuaryHomeScreenProps> = ({
       currentTime={currentTime}
       weatherCondition={liveWeather?.condition || 'despejado'}
       isPaused={activeNavTab === 1 || isTypingMode || isAnyModalOpen}
+      onBackgroundReady={handleBackgroundReady}
     >
       {/* CAPA DE OSCURECIMIENTO DINÁMICO DEL 85% AL PASAR AL ASISTENTE */}
       <Animated.View

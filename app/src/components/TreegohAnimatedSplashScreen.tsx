@@ -20,7 +20,7 @@
  * ==============================================================================
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -48,19 +48,27 @@ const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 const LOADING_PHRASES = [
   'Preparando la luz de tu hogar',
-  'Abriendo tu santuario botánico',
+  'Sincronizando clima y santuario',
+  'Santuario listo',
 ];
 
 interface TreegohAnimatedSplashScreenProps {
   onFinish: () => void;
+  isAppReady?: boolean;
   durationMs?: number;
+  maxWaitMs?: number;
 }
 
 export const TreegohAnimatedSplashScreen: React.FC<TreegohAnimatedSplashScreenProps> = ({
   onFinish,
-  durationMs = 1250,
+  isAppReady = true,
+  durationMs = 1150,
+  maxWaitMs = 4500,
 }) => {
   const [phraseIndex, setPhraseIndex] = useState(0);
+  const [minDurationElapsed, setMinDurationElapsed] = useState(false);
+  const [maxWaitElapsed, setMaxWaitElapsed] = useState(false);
+  const hasExitedRef = useRef(false);
 
   // Shared Values para la coreografía cinética
   const containerOpacity = useSharedValue(1);
@@ -97,10 +105,19 @@ export const TreegohAnimatedSplashScreen: React.FC<TreegohAnimatedSplashScreenPr
   };
 
   const finishSplash = () => {
-    containerOpacity.value = withTiming(0, { duration: 280, easing: Easing.out(Easing.quad) }, () => {
+    if (hasExitedRef.current) return;
+    hasExitedRef.current = true;
+    containerOpacity.value = withTiming(0, { duration: 340, easing: Easing.out(Easing.quad) }, () => {
       runOnJS(onFinish)();
     });
-    containerScale.value = withTiming(1.03, { duration: 280, easing: Easing.out(Easing.quad) });
+    containerScale.value = withTiming(1.025, { duration: 340, easing: Easing.out(Easing.quad) });
+  };
+
+  const handleTapSkip = () => {
+    // Solo permitir salto táctil cuando los datos y el fondo ya terminaron de cargar
+    if (isAppReady || maxWaitElapsed) {
+      finishSplash();
+    }
   };
 
   useEffect(() => {
@@ -150,32 +167,52 @@ export const TreegohAnimatedSplashScreen: React.FC<TreegohAnimatedSplashScreenPr
     // 6. Subtítulo y progreso inicial (420ms)
     const t3 = setTimeout(() => {
       subtitleOpacity.value = withTiming(1, { duration: 350, easing: Easing.out(Easing.quad) });
-      progressBarWidth.value = withTiming(0.52, { duration: 380, easing: Easing.out(Easing.quad) });
+      progressBarWidth.value = withTiming(0.48, { duration: 380, easing: Easing.out(Easing.quad) });
     }, 420);
 
-    // 7. Transición rápida a frase final (820ms)
+    // 7. Fase intermedia mientras terminan de hidratarse el clima y el fondo GPU (780ms)
     const t4 = setTimeout(() => {
       phraseOpacity.value = withSequence(
         withTiming(0, { duration: 120 }),
         withTiming(1, { duration: 200 })
       );
       setPhraseIndex(1);
-      progressBarWidth.value = withTiming(1.0, { duration: 360, easing: Easing.out(Easing.quad) });
-    }, 820);
+      progressBarWidth.value = withTiming(0.84, { duration: 420, easing: Easing.out(Easing.quad) });
+    }, 780);
 
-    // 8. Cierre automático ágil hacia la app
-    const autoExitTimer = setTimeout(() => {
-      finishSplash();
+    // 8. Duración mínima de presencia visual del splash
+    const minTimer = setTimeout(() => {
+      setMinDurationElapsed(true);
     }, durationMs);
+
+    // 9. Techo de seguridad para garantizar que nunca se quede bloqueado sin red
+    const maxTimer = setTimeout(() => {
+      setMaxWaitElapsed(true);
+    }, maxWaitMs);
 
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
       clearTimeout(t3);
       clearTimeout(t4);
-      clearTimeout(autoExitTimer);
+      clearTimeout(minTimer);
+      clearTimeout(maxTimer);
     };
-  }, []);
+  }, [durationMs, maxWaitMs]);
+
+  // Revelar la app únicamente cuando TODO esté cargado (fuentes, sesión, plantas, clima y fondo GPU)
+  useEffect(() => {
+    const canReveal = (isAppReady && minDurationElapsed) || maxWaitElapsed;
+    if (!canReveal || hasExitedRef.current) return;
+
+    setPhraseIndex(2);
+    progressBarWidth.value = withTiming(1.0, { duration: 240, easing: Easing.out(Easing.quad) });
+    const exitDelay = setTimeout(() => {
+      finishSplash();
+    }, 220);
+
+    return () => clearTimeout(exitDelay);
+  }, [isAppReady, minDurationElapsed, maxWaitElapsed]);
 
   // Estilos animados de Reanimated
   const containerAnimatedStyle = useAnimatedStyle(() => ({
@@ -220,8 +257,8 @@ export const TreegohAnimatedSplashScreen: React.FC<TreegohAnimatedSplashScreenPr
 
   return (
     <Animated.View style={[styles.rootContainer, containerAnimatedStyle]}>
-      {/* Permite tocar la pantalla para entrar al Santuario de inmediato */}
-      <Pressable style={styles.interactiveArea} onPress={finishSplash}>
+      {/* Permite tocar la pantalla para entrar al Santuario en cuanto todo esté listo */}
+      <Pressable style={styles.interactiveArea} onPress={handleTapSkip}>
         {/* Fondo atmosférico en gradiente obsidiana */}
         <LinearGradient
           colors={['#070B10', '#090E15', '#0D161F']}
@@ -341,7 +378,7 @@ export const TreegohAnimatedSplashScreen: React.FC<TreegohAnimatedSplashScreenPr
 
         {/* Pie de pantalla discreto */}
         <Animated.View style={[styles.footerBlock, subtitleAnimatedStyle]}>
-          <Text style={styles.footerText}>Treegoh · Versión 1.0</Text>
+          <Text style={styles.footerText}>Treegoh · Versión 1.1</Text>
         </Animated.View>
       </Pressable>
     </Animated.View>

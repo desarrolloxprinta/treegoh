@@ -13,6 +13,7 @@
 #import <MetalKit/MetalKit.h>
 #import <simd/simd.h>
 #import <React/RCTViewManager.h>
+#import <React/RCTComponent.h>
 
 typedef struct {
   simd_float4 c0;
@@ -207,9 +208,11 @@ static simd_float4 TreegohColorFromHexString(NSString *hex, simd_float4 fallback
 @property (nonatomic, assign) float contrast;
 @property (nonatomic, assign) float seed;
 @property (nonatomic, assign) float shape;
+@property (nonatomic, copy, nullable) RCTDirectEventBlock onFirstFrame;
 
 - (void)applyHexColors:(NSArray<NSString *> *)hexColors;
 - (void)updatePauseState;
+- (void)updatePauseStateWithWindow:(UIWindow * _Nullable)targetWindow;
 
 @end
 
@@ -217,6 +220,8 @@ static simd_float4 TreegohColorFromHexString(NSString *hex, simd_float4 fallback
   simd_float4 _currentColors[5];
   simd_float4 _targetColors[5];
   BOOL _hasInitializedColors;
+  BOOL _hasRenderedFirstFrame;
+  BOOL _hasNotifiedFirstFrame;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -292,11 +297,35 @@ static simd_float4 TreegohColorFromHexString(NSString *hex, simd_float4 fallback
 
 - (void)willMoveToWindow:(UIWindow *)newWindow {
   [super willMoveToWindow:newWindow];
-  [self updatePauseState];
+  // IMPORTANTE: En willMoveToWindow:, self.window aún es el valor anterior (nil al montar).
+  // Debemos evaluar newWindow en lugar de self.window para no dejar el MTKView pausado al arrancar.
+  [self updatePauseStateWithWindow:newWindow];
+}
+
+- (void)didMoveToWindow {
+  [super didMoveToWindow];
+  [self updatePauseStateWithWindow:self.window];
+  if (self.window != nil && !self.paused && self.bounds.size.width > 1.0 && self.bounds.size.height > 1.0) {
+    [self draw];
+  }
+}
+
+- (void)layoutSubviews {
+  [super layoutSubviews];
+  if (self.window != nil && self.bounds.size.width > 1.0 && self.bounds.size.height > 1.0) {
+    [self updatePauseStateWithWindow:self.window];
+    if (!_hasRenderedFirstFrame && !self.paused) {
+      [self draw];
+    }
+  }
 }
 
 - (void)updatePauseState {
-  BOOL shouldPause = self.userPaused || self.appInBackground || (self.window == nil);
+  [self updatePauseStateWithWindow:self.window];
+}
+
+- (void)updatePauseStateWithWindow:(UIWindow * _Nullable)targetWindow {
+  BOOL shouldPause = self.userPaused || self.appInBackground || (targetWindow == nil);
   self.paused = shouldPause;
   if (!shouldPause) {
     self.lastDrawTime = CACurrentMediaTime();
@@ -361,10 +390,16 @@ static simd_float4 TreegohColorFromHexString(NSString *hex, simd_float4 fallback
     }
   }
   _hasInitializedColors = YES;
+  if (!_hasRenderedFirstFrame && self.window != nil && !self.paused &&
+      self.bounds.size.width > 1.0 && self.bounds.size.height > 1.0) {
+    [self draw];
+  }
 }
 
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {
-  // Auto-resized via drawableSize
+  if (!_hasRenderedFirstFrame && size.width > 1.0 && size.height > 1.0 && self.window != nil && !self.paused) {
+    [self draw];
+  }
 }
 
 - (void)drawInMTKView:(MTKView *)view {
@@ -412,6 +447,17 @@ static simd_float4 TreegohColorFromHexString(NSString *hex, simd_float4 fallback
 
   [cmdBuf presentDrawable:drawable];
   [cmdBuf commit];
+
+  if (!_hasRenderedFirstFrame) {
+    _hasRenderedFirstFrame = YES;
+  }
+  if (!_hasNotifiedFirstFrame && self.onFirstFrame != nil) {
+    _hasNotifiedFirstFrame = YES;
+    RCTDirectEventBlock cb = self.onFirstFrame;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      cb(@{ @"ready": @YES });
+    });
+  }
 }
 
 @end
@@ -437,6 +483,8 @@ RCT_CUSTOM_VIEW_PROPERTY(paused, BOOL, TreegohMeshCanvasView) {
   view.userPaused = json ? [json boolValue] : NO;
   [view updatePauseState];
 }
+
+RCT_EXPORT_VIEW_PROPERTY(onFirstFrame, RCTDirectEventBlock)
 
 RCT_EXPORT_VIEW_PROPERTY(speed, float)
 RCT_EXPORT_VIEW_PROPERTY(scale, float)

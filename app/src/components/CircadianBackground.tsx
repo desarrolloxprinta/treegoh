@@ -23,6 +23,7 @@ interface CircadianBackgroundProps {
   currentTime?: Date;
   weatherCondition?: WeatherConditionType;
   isPaused?: boolean;
+  onBackgroundReady?: () => void;
 }
 
 export const CircadianBackground: React.FC<CircadianBackgroundProps> = React.memo(({
@@ -33,6 +34,7 @@ export const CircadianBackground: React.FC<CircadianBackgroundProps> = React.mem
   currentTime,
   weatherCondition = 'despejado',
   isPaused = false,
+  onBackgroundReady,
 }) => {
   const { width, height } = useWindowDimensions();
 
@@ -47,6 +49,15 @@ export const CircadianBackground: React.FC<CircadianBackgroundProps> = React.mem
     () => getDynamicMeshShaderConfig(theme, weatherCondition),
     [theme, weatherCondition]
   );
+
+  // Si no hay shader GPU nativo (Expo Go / Android), notificar disponibilidad tras el primer pintado
+  useEffect(() => {
+    if (useHardwareShader || !onBackgroundReady) return;
+    const raf = requestAnimationFrame(() => {
+      onBackgroundReady();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [useHardwareShader, onBackgroundReady]);
 
   // Dimensiones abstractas fluidas no circulares (solo para el respaldo sin Metal/WebGL)
   const fluidWidth1 = Math.round(width * 1.4);
@@ -203,7 +214,11 @@ export const CircadianBackground: React.FC<CircadianBackgroundProps> = React.mem
 
       {/* 2. Shader Orgánico GPU (Metal iOS Nativo / WebGL Web) vinculado en vivo al clima y hora */}
       {useHardwareShader ? (
-        <FluidMeshShaderCanvas config={meshShaderConfig} paused={isPaused} />
+        <FluidMeshShaderCanvas
+          config={meshShaderConfig}
+          paused={isPaused}
+          onReady={onBackgroundReady}
+        />
       ) : (
         <>
           {/* Respaldo fluido con 3 capas + BlurView para Expo Go / Android */}

@@ -173,6 +173,7 @@ export const DEFAULT_TEST_SANCTUARY_DATA: OnboardingState = {
 
 function MainApp() {
   const [fontsReady, setFontsReady] = useState(false);
+  const [screenReady, setScreenReady] = useState(false);
   const [splashFinished, setSplashFinished] = useState(false);
   const [isOnboardingDone, setIsOnboardingDone] = useState(false);
   const [showCelebration, setShowCelebration] = useState(false);
@@ -265,12 +266,28 @@ function MainApp() {
     setShowCelebration(false);
   };
 
+  // Cuando el destino inicial es Onboarding o Celebración, dar margen de pintado al shader GPU y liberar el splash
+  useEffect(() => {
+    if (!fontsReady) return;
+    if (!isOnboardingDone || !userGardenData || showCelebration) {
+      const timer = setTimeout(() => {
+        setScreenReady(true);
+      }, 280);
+      return () => clearTimeout(timer);
+    }
+  }, [fontsReady, isOnboardingDone, userGardenData, showCelebration]);
+
+  const isAppReady = fontsReady && screenReady;
+
   return (
     <SafeAreaProvider>
       <StatusBar style="light" />
 
-      {/* 1. Fase de Onboarding */}
-      {!isOnboardingDone || !userGardenData ? (
+      {/* No montar pantallas antes de conocer si el usuario tiene sesión (evita desmontar y remontar el fondo) */}
+      {!fontsReady ? (
+        <View style={styles.loadingSplash} />
+      ) : !isOnboardingDone || !userGardenData ? (
+        /* 1. Fase de Onboarding */
         <OnboardingScreen onComplete={handleOnboardingComplete} />
       ) : showCelebration ? (
         /* 2. Fase de Consagración / Llegada Post-Onboarding */
@@ -283,14 +300,17 @@ function MainApp() {
         <SanctuaryHomeScreen
           onboardingData={userGardenData}
           onResetForTest={handleResetForTest}
+          onReady={() => setScreenReady(true)}
         />
       )}
 
-      {/* Splash Screen Cinemático Ágil (1.25s con descarte táctil inmediato) */}
+      {/* Splash Screen sincronizado: mantiene la pantalla de carga hasta que carguen fuentes, datos, clima y el fondo GPU */}
       {!splashFinished && (
         <TreegohAnimatedSplashScreen
+          isAppReady={isAppReady}
           onFinish={() => setSplashFinished(true)}
-          durationMs={1250}
+          durationMs={1200}
+          maxWaitMs={4500}
         />
       )}
     </SafeAreaProvider>
@@ -310,7 +330,7 @@ export default function App() {
 const styles = StyleSheet.create({
   loadingSplash: {
     flex: 1,
-    backgroundColor: '#243C4D',
+    backgroundColor: '#090E15',
   },
 });
 

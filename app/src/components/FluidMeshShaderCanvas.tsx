@@ -34,6 +34,7 @@ interface NativeMeshShaderProps {
   seed: number;
   shape: number;
   paused: boolean;
+  onFirstFrame?: () => void;
 }
 
 const NATIVE_VIEW_NAME = 'TreegohMeshShaderView';
@@ -138,13 +139,24 @@ function hexToFloatRgb(hex: string): [number, number, number] {
 interface FluidMeshShaderCanvasProps {
   config: DynamicMeshShaderConfig;
   paused?: boolean;
+  onReady?: () => void;
 }
 
-const WebMeshCanvas: React.FC<FluidMeshShaderCanvasProps> = ({ config, paused = false }) => {
+const WebMeshCanvas: React.FC<FluidMeshShaderCanvasProps> = ({
+  config,
+  paused = false,
+  onReady,
+}) => {
   const canvasRef = useRef<any>(null);
   const configRef = useRef<DynamicMeshShaderConfig>(config);
   const pausedRef = useRef<boolean>(paused);
+  const onReadyRef = useRef<(() => void) | undefined>(onReady);
+  const notifiedReadyRef = useRef<boolean>(false);
   const resumeLoopRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    onReadyRef.current = onReady;
+  }, [onReady]);
 
   useEffect(() => {
     configRef.current = config;
@@ -255,6 +267,11 @@ const WebMeshCanvas: React.FC<FluidMeshShaderCanvasProps> = ({ config, paused = 
       gl.uniform1f(uCt, cfg.contrast);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
+      if (!notifiedReadyRef.current) {
+        notifiedReadyRef.current = true;
+        onReadyRef.current?.();
+      }
+
       rafId = requestAnimationFrame(renderFrame);
     };
 
@@ -288,9 +305,34 @@ const WebMeshCanvas: React.FC<FluidMeshShaderCanvasProps> = ({ config, paused = 
 };
 
 export const FluidMeshShaderCanvas: React.FC<FluidMeshShaderCanvasProps> = React.memo(
-  ({ config, paused = false }) => {
+  ({ config, paused = false, onReady }) => {
+    const notifiedNativeRef = useRef<boolean>(false);
+    const onReadyRef = useRef<(() => void) | undefined>(onReady);
+
+    useEffect(() => {
+      onReadyRef.current = onReady;
+    }, [onReady]);
+
+    useEffect(() => {
+      if (Platform.OS === 'web') return;
+      const timer = setTimeout(() => {
+        if (!notifiedNativeRef.current) {
+          notifiedNativeRef.current = true;
+          onReadyRef.current?.();
+        }
+      }, 450);
+      return () => clearTimeout(timer);
+    }, []);
+
+    const handleFirstFrame = () => {
+      if (!notifiedNativeRef.current) {
+        notifiedNativeRef.current = true;
+        onReadyRef.current?.();
+      }
+    };
+
     if (Platform.OS === 'web') {
-      return <WebMeshCanvas config={config} paused={paused} />;
+      return <WebMeshCanvas config={config} paused={paused} onReady={onReady} />;
     }
 
     if (hasNativeMetalMeshView() && NativeMeshShaderView) {
@@ -309,6 +351,7 @@ export const FluidMeshShaderCanvas: React.FC<FluidMeshShaderCanvasProps> = React
           seed={config.seed}
           shape={config.shape}
           paused={paused}
+          onFirstFrame={handleFirstFrame}
         />
       );
     }
