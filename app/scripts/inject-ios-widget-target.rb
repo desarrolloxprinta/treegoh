@@ -12,6 +12,7 @@
 
 require 'xcodeproj'
 require 'fileutils'
+require 'pathname'
 
 app_dir = File.expand_path('..', __dir__)
 ios_dir = File.join(app_dir, 'ios')
@@ -38,16 +39,20 @@ if File.exist?(voice_src_file) && Dir.exist?(main_app_dir)
   FileUtils.cp(voice_src_file, voice_dest_file)
 
   main_group = project.main_group.find_subpath('Treegoh', true)
-  already_in_sources = main_target.source_build_phase.files.any? do |bf|
+  group_real_dir = main_group.real_path
+  rel_voice_path = Pathname.new(voice_dest_file).relative_path_from(group_real_dir).to_s
+
+  existing_voice_ref = main_target.source_build_phase.files.find do |bf|
     bf.file_ref && bf.file_ref.path && bf.file_ref.path.end_with?('TreegohVoiceRecorder.m')
   end
 
-  unless already_in_sources
-    voice_file_ref = main_group.new_file('TreegohVoiceRecorder.m')
-    main_target.source_build_phase.add_file_reference(voice_file_ref, true)
-    puts "[TreegohVoice] Módulo nativo TreegohVoiceRecorder.m inyectado en target Treegoh."
+  if existing_voice_ref && existing_voice_ref.file_ref
+    existing_voice_ref.file_ref.path = rel_voice_path
+    puts "[TreegohVoice] Ruta de TreegohVoiceRecorder.m verificada: #{rel_voice_path} (base: #{group_real_dir})."
   else
-    puts "[TreegohVoice] TreegohVoiceRecorder.m ya estaba presente en target Treegoh."
+    voice_file_ref = main_group.new_file(rel_voice_path)
+    main_target.source_build_phase.add_file_reference(voice_file_ref, true)
+    puts "[TreegohVoice] Módulo nativo inyectado en target Treegoh: #{rel_voice_path} (base: #{group_real_dir})."
   end
 
   has_avfoundation = main_target.frameworks_build_phase.files.any? do |bf|
